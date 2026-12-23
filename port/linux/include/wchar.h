@@ -23,6 +23,11 @@ swprintf()/vswprintf() take no buffer size.
 #error the Linux build requires -fshort-wchar
 #endif
 
+#ifdef HALO_MACOS9
+/* newlib's <stddef.h> has declared its own wint_t, an unsigned int */
+#define wint_t msvc_wint_t
+#endif
+
 #ifndef __wint_t_defined
 #define __wint_t_defined 1
 #define _WINT_T 1
