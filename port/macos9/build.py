@@ -53,6 +53,25 @@ def units(port):
     return found, sorted(Path(port["game_sources"]).glob("*.c"))
 
 
+# the OpenGL 4.5 renderer's files, which port/retro_gl takes the place of
+# (port/win98/build.py)
+RETRO_GL_REPLACED = {"d3d8_gl.c", "xbox_textures.c", "nv2a_vsh.c", "nv2a_psh.c", "gl_functions.c", "xgpu_post.c",
+                     "xgpu_text.c", "hud_hires.c", "text_hires.c"}
+SDL_URL, SDL_TAG = "https://github.com/libsdl-org/SDL", "release-3.4.16"
+THIRD_PARTY = "port/third_party"
+
+
+def sdl_include():
+    """SDL 3's headers, cloned the first time (retro_sdl has its functions)."""
+    clone = BUILD / "third_party" / "SDL3"
+    if not (clone / "include").is_dir():
+        clone.parent.mkdir(parents=True, exist_ok=True)
+        subprocess.check_call(["git", "clone", "-q", "--depth", "1", "--filter=blob:none", "--sparse",
+                               "--branch", SDL_TAG, SDL_URL, str(clone)])
+        subprocess.check_call(["git", "-C", str(clone), "sparse-checkout", "set", "include"])
+    return clone / "include"
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("filter", nargs="?", default="", help="only units whose path contains this")
@@ -60,6 +79,7 @@ def main():
     args = parser.parse_args()
     os.chdir(ROOT)
 
+    sdl = sdl_include()
     if "RETRO68" not in os.environ and "HALO_IN_DOCKER" not in os.environ:
         return subprocess.call(["docker", "run", "--rm", "--user", f"{os.getuid()}:{os.getgid()}",
                                 "-e", "HALO_IN_DOCKER=1", "-e", f"RETRO68={IMAGE_TOOLCHAIN}",
@@ -79,7 +99,20 @@ def main():
     includes += ["-idirafter", "port/include/xdk"]
     common = [cc, *FLAGS, "-include", "port/macos9/include/halo_macos9_prefix.h", "-include", str(semantics), *includes]
 
-    def compile_unit(source):
+    # the platform layer sees the SDK's declarations and the host's own, C11
+    platform_semantics = BUILD / "platform_msvc_semantics.h"
+    subprocess.check_call([sys.executable, "tools/linux_msvc_semantics.py", "--exclude-static",
+                           "--inlines", "port/include/xdk", "--output", str(platform_semantics)])
+    platform = [cc, *[f for f in FLAGS if f not in ("-std=gnu89", "-D__STRICT_ANSI__")], "-std=gnu11",
+                "-DHALO_LINUX_PLATFORM_LAYER", "-include", "port/macos9/include/halo_macos9_prefix.h",
+                "-include", str(platform_semantics), "-Iport/macos9/include/posix", "-Iport/linux/src",
+                *[f"-I{THIRD_PARTY}/{name}" for name in ("tomlc17", "expat", "kcp", "monocypher", "zlib")],
+                "-iquote", "port/linux/include", "-Isource", "-Isource/cseries", f"-I{sdl}",
+                "-Iport/macos9/include",
+                "-Iport/include/xdk", "-Iport/retro_gl/include", "-Iport/retro_sdl/include"]
+    commands = {"source": common, "port/linux/game": common}
+
+    def compile_unit(source, common):
         output = BUILD / "obj" / source.with_suffix(".o")
         output.parent.mkdir(parents=True, exist_ok=True)
         result = subprocess.run([*common, "-c", str(source), "-o", str(output)], capture_output=True, text=True)
@@ -88,10 +121,13 @@ def main():
 
     game, port_units = units(port)
     report, failed = [], 0
-    for name, group in (("source", game), ("port/linux/game", port_units)):
+    retro = sorted(Path("port/retro_gl/src").glob("*.c")) + [Path("port/retro_sdl/src/common.c")]
+    layer = [p for p in sorted(Path("port/linux/src").glob("*.c")) if p.name not in RETRO_GL_REPLACED]
+    for name, group in (("source", game), ("port/linux/game", port_units), ("port/retro_gl, port/retro_sdl", retro),
+                        ("port/linux/src", layer)):
         group = [u for u in group if args.filter in u.as_posix()]
         with ThreadPoolExecutor(args.jobs) as pool:
-            results = list(pool.map(compile_unit, group))
+            results = list(pool.map(lambda unit: compile_unit(unit, commands.get(name, platform)), group))
         errors = [(s, e) for s, code, e in results if code]
         failed += len(errors)
         report.append(f"{name}: {len(group) - len(errors)} of {len(group)} units compile")

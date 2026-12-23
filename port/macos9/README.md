@@ -5,6 +5,21 @@ A build of OpenCE for Mac OS 9 on PowerPC (G3 and G4). It starts from
 renderer (`port/retro_gl`), SDL layer (`port/retro_sdl`) and tag relocation
 were written to be shared with it. It does not link or run yet.
 
+## Target and testing
+
+**The target is real hardware: G3 and G4 Macs on Mac OS 9.** Development and
+day-to-day testing are in [EncoreOS](https://github.com/Techniix/EncoreOS),
+which runs Mac OS 9.2.2 with Apple's own ATI drivers on an emulated Radeon
+(R100). So:
+
+- nothing here may depend on EncoreOS (its Bridge, hypercalls or native
+  x86-64 side): only what Mac OS 9 and its drivers have;
+- AltiVec stays optional, as a G3 has none;
+- what works in EncoreOS is not yet known to work on a Mac: its emulated card
+  is one card (no Rage 128, no GeForce), and its speed says nothing about a
+  G3's or G4's. Frame rates, memory use and each family of cards need real
+  machines before a release.
+
 ## Status
 
 | Part | State |
@@ -14,7 +29,8 @@ were written to be shared with it. It does not link or run yet.
 | Byte order | Not started (below). |
 | Memory window | Not started: the maps' tags are linked to a fixed Xbox address, so they relocate at load, as in the Win9x build. |
 | Window, input, sound | Not started: a Mac OS 9 backend for `port/retro_sdl`, or an existing SDL 2 for Classic. |
-| Renderer | `port/retro_gl`, not yet compiled for PowerPC. |
+| Renderer | `port/retro_gl` compiles; it has not drawn anything here. |
+| OpenGL probe (`probe/`) | Builds into a Mac application. Not run yet. |
 | Network | Not started: Open Transport behind the platform layer's sockets. |
 
 ## Building
@@ -26,11 +42,26 @@ It runs Retro68's `powerpc-apple-macos-gcc` from `RETRO68` (a toolchain
 folder) or from the `ghcr.io/autc04/retro68` Docker image. The report lists
 the first error of each unit that fails.
 
+The OpenGL probe is a program of its own:
+
+    docker run --rm -v "$PWD:/src" -w /src --entrypoint sh ghcr.io/autc04/retro68 -c '
+      cmake -S port/macos9/probe -B build/macos9/probe \
+        -DCMAKE_TOOLCHAIN_FILE=/Retro68-build/toolchain/powerpc-apple-macos/cmake/retroppc.toolchain.cmake
+      cmake --build build/macos9/probe'
+
+It makes `OpenGLProbe.dsk` (a disk image) and `OpenGLProbe.bin` (MacBinary).
+Run on Mac OS 9, it writes `OpenGL Probe.txt` beside itself: the card, its
+extensions and texture units, and small drawings read back to see that each
+texture combiner draws what it should. Copy it to a disk that can be written
+before running it.
+
 ## What is left to link
 
 The undefined functions, by what will provide them:
 
 - Direct3D 8 (about 105): `port/retro_gl`.
+- The platform layer's 23 units that do not compile yet want POSIX: threads
+  and mutexes (11 of them), sockets, folders and `mmap`.
 - DirectSound (about 40), files, threads, time and memory, XInput and XNet:
   the platform layer (`port/linux/src`) on a Mac OS 9 base.
 - The MSVC string and wide-character functions, and the vendored musl maths:
@@ -69,8 +100,7 @@ the card:
 | `GL_NV_register_combiners` | GeForce 2 MX and later: the closest to the Xbox's own |
 
 **Not confirmed for Mac OS 9.** Apple's table is for Mac OS X, and Mac OS
-9.2.2 has OpenGL 1.2.4. A small program that logs `GL_RENDERER`,
-`GL_EXTENSIONS` and the number of texture units on real machines comes first;
+9.2.2 has OpenGL 1.2.4. The probe (above) answers it for each machine;
 `retro_gl` already picks what it uses from the extension string.
 
 `port/linux/src/nv2a_psh.c` decodes every texture stage and combiner setting,

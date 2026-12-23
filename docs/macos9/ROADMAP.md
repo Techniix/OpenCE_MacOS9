@@ -1,8 +1,11 @@
 # Mac OS 9 port: roadmap
 
 - [x] Compile the game's units for PowerPC with Retro68
-- [ ] Compile `port/linux/src`, `port/retro_gl` and `port/retro_sdl` for PowerPC
-- [ ] OpenGL probe: log renderer, extensions and texture units on Mac OS 9
+- [x] Compile `port/retro_gl` and `port/retro_sdl/src/common.c` for PowerPC
+- [ ] Compile `port/linux/src` for PowerPC (31 of 54 units)
+- [x] OpenGL probe: write and build it
+- [ ] Run the probe in EncoreOS with its ATI Radeon 3D card
+- [ ] Reports from real Macs: Rage 128, Radeon, GeForce 2 MX and later
 - [ ] Log every pixel shader the game uses (desktop build, with maps) and sort them by what a card can do
 - [ ] Big-endian map converter: one multiplayer map, every structure checked against the little-endian original
 - [ ] Mac OS 9 platform base: files, time, memory, threads
