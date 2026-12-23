@@ -7,7 +7,9 @@
 - [ ] Run the probe in EncoreOS with its ATI Radeon 3D card
 - [ ] Reports from real Macs: Rage 128, Radeon, GeForce 2 MX and later
 - [ ] Log every pixel shader the game uses (desktop build, with maps) and sort them by what a card can do
-- [ ] Big-endian map converter: one multiplayer map, every structure checked against the little-endian original
+- [x] Big-endian map converter, checked against the game's structures and on made-up maps
+- [ ] Convert the retail maps: nothing unreached, the validator clean on PowerPC
+- [ ] Go through the game's code for byte order: bitfields, scripts' values, network messages, saved games
 - [ ] Mac OS 9 platform base: files, time, memory, threads
 - [ ] Link, and start with drawing and sound off
 - [ ] Load `ui.map`; draw the main menu

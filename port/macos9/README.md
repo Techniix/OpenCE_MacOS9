@@ -26,7 +26,7 @@ which runs Mac OS 9.2.2 with Apple's own ATI drivers on an emulated Radeon
 | --- | --- |
 | Compiling (`build.py`, `include/`) | All 518 game units (435 in `source/`, 83 in `port/linux/game`) compile with Retro68's gcc for PowerPC. Compiled only: nothing has run. |
 | Linking | Not yet. The game's units call about 650 functions that nothing here defines (below). |
-| Byte order | Not started (below). |
+| Byte order | `tools/map_swap.py` converts maps; right on made-up maps of every tag group, not yet tried on a retail map (below). The game's code has not been gone through for byte order. |
 | Memory window | Not started: the maps' tags are linked to a fixed Xbox address, so they relocate at load, as in the Win9x build. |
 | Window, input, sound | Not started: a Mac OS 9 backend for `port/retro_sdl`, or an existing SDL 2 for Classic. |
 | Renderer | `port/retro_gl` compiles; it has not drawn anything here. |
@@ -72,17 +72,49 @@ The undefined functions, by what will provide them:
 ## Byte order
 
 PowerPC is big-endian; the Xbox's maps are little-endian, and the game reads
-its structures from them in place. The Nintendo 64 is big-endian too, and
-[Halo 64](https://github.com/JackTulli/halo-64) (CC0) runs the same decompiled
-game there from maps converted ahead of time: every field of every tag swapped
-by its type (`tools/n64/convert.py`, `repack.py`, layouts from Invader's
-definitions). The plan is the same method for the whole game, without what
-that port leaves out to fit 8 MB (most AI, scripts, networking).
+its structures from them in place. So maps are converted ahead of time:
 
-To check besides the maps:
+    python3 port/macos9/tools/map_swap.py --check maps/*.map          # only report
+    python3 port/macos9/tools/map_swap.py maps/*.map -o big_endian    # write
 
-- structures with bitfields, which gcc lays out from the other end;
-- code that reads a value's bytes through a pointer of another size;
+It needs Python 3 and numpy, and your own maps from the Xbox game. It turns
+every number round where it is and moves nothing, so the game's loader,
+validator and relocation work on the result as they are. Bitmaps' pixels and
+sounds' samples stay little-endian, for the code that decodes them.
+
+[Halo 64](https://github.com/JackTulli/halo-64) (CC0) showed the way: the
+Nintendo 64 is big-endian too and runs the same decompiled game. Its converter
+rebuilds each map without what does not fit there (most AI, scripts,
+networking); this one keeps everything.
+
+The layouts are Invader's tag definitions, put right where the game's own
+structures differ:
+
+    python3 port/macos9/tools/check_layouts.py   # 332 structures, 22,681 members: none differ
+
+`layout_fixes.json` has what it found: numbers that Invader has as padding,
+and fields that the game reads narrower or wider.
+
+How it is tested, without game data:
+
+    python3 port/macos9/tools/test_map_swap.py --runs 20
+
+makes maps with a tag of every group full of random numbers, converts them,
+and checks every number, every byte that should not move, and that converting
+twice gives the original. It also runs the game's own tag validator on the
+original on x86 and on the converted map on a big-endian PowerPC
+(`tools/bench.py`: PowerPC Linux under qemu-user), which must say the same.
+The validator logs 64 corrections and then gives up on such random tags, so
+retail maps, which need none, will be the better test:
+
+    python3 port/macos9/tools/bench.py validate --strict big_endian/bloodgulch.map
+
+Still to do in the game's code:
+
+- structures with bitfields, which gcc lays out from the other end (the event
+  headers of recorded animations are one, `source/cutscene`);
+- code that reads a value's bytes through a pointer of another size, such as
+  a script's value read as a long that holds a short (`source/hs`);
 - network messages and saved games, which must stay little-endian to play
   with the other builds.
 
@@ -112,6 +144,7 @@ loaded. That list, with how often each is drawn, decides which to map by hand.
 | Project | Used for | Licence |
 | --- | --- | --- |
 | [Halo 64](https://github.com/JackTulli/halo-64) | Big-endian maps; gcc prefix; flat water | CC0 |
+| [Invader](https://github.com/SnowyMouse/invader) | The tags' layouts, read from a clone, not copied | GPL-3.0 |
 | [Halo Dreamcast](https://github.com/ZagTheWag-dev/halo-dreamcast) | No shaders: linear fog, blob shadows, a second pass for detail maps, particles | CC0 (`engine/LICENSE.md`) |
 | [Half-Life for Mac OS 9](https://github.com/doctashay/xash3d-fwgs/tree/macos9) | Retro68 with SDL 2, DrawSprocket and InputSprocket in a large game | Check before reuse |
 | [Ringworld](https://github.com/MangoFizz/ringworld) | How Halo PC drew "chicago" transparent shaders with fixed texture stages, on two units too | None found: read only |
