@@ -99,6 +99,7 @@ def build(target, release, jobs):
     include, library = sdl(target)
     semantics(target)
     units = linux_units(release)
+    units["port/macos9/tools/state_trace.c"] = units["port/linux/game/network_test.c"]
     if target == "ppc":
         units["port/macos9/src/msvc_gcc.c"] = ["-O2"]
         # (graphics drivers' files: it finds glibc's open with dlsym, which a
@@ -138,7 +139,7 @@ def build(target, release, jobs):
     compiler = COMPILERS[target][:3] if target == "x86" else COMPILERS[target]
     listing = objects / "objects.txt"
     listing.write_text("\n".join(json.dumps(output) for *_, output in results))
-    code = subprocess.run([*compiler, *(["-static"] if target == "ppc" else []), "-no-pie", "-g", "-Wl,--gc-sections",
+    code = subprocess.run([*compiler, *(["-static"] if target == "ppc" else []), "-no-pie", "-g", "-Wl,--gc-sections", "-Wl,--wrap=objects_update",
                            "-o", str(program), f"@{listing}",
                            str(library), "-lm", "-lpthread", "-ldl", *(["-latomic"] if target == "ppc" else [])], capture_output=True, text=True)
     lines = [line for line in code.stderr.splitlines() if "statically linked" not in line and "In function" not in line]
