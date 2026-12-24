@@ -16,6 +16,17 @@ with threads of its own (the bench's) keeps them.
 #include <signal.h>
 #include <time.h>
 
+#ifdef macintosh
+/* (port/macos9/src/system.c: the toolchain's C library has none) */
+#ifndef CLOCK_REALTIME
+#define CLOCK_REALTIME ((clockid_t)1)
+#endif
+#ifndef CLOCK_MONOTONIC
+#define CLOCK_MONOTONIC ((clockid_t)4)
+#endif
+int clock_gettime(clockid_t clock, struct timespec *now);
+#endif
+
 struct coop_thread;
 typedef struct coop_thread *coop_thread_t;
 

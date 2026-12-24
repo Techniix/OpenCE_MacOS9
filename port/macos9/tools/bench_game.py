@@ -105,6 +105,8 @@ def build(target, release, jobs):
     units["port/macos9/tools/state_trace.c"] = units["port/linux/game/network_test.c"]
     if target == "ppc":
         units["port/macos9/src/msvc_gcc.c"] = ["-O2"]
+        units["port/macos9/src/start.c"] = ["-O2"]
+        units["source/shell/shell_xbox.c"] = ["-Dmain=halo_main", *units["source/shell/shell_xbox.c"]]
         # the Mac's memory: a window anywhere, and pages it can not protect
         units["port/macos9/src/window.c"] = ["-O2"]
         # and its threads, which give way to each other

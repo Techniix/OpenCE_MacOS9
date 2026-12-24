@@ -78,8 +78,13 @@ static int protection_to_host(DWORD protect)
 }
 
 /* Reserve the window before anything else can map into it. */
+#ifdef HALO_MACOS9
+/* (called before the rest, by port/macos9/src/start.c) */
+void macos9_window_reserve(void)
+#else
 __attribute__((constructor(101)))
 static void contiguous_arena_reserve(void)
+#endif
 {
 #ifdef HALO_MACOS9
 	arena_reserved = macos9_window_allocate(PLATFORM_CONTIGUOUS_SIZE);
