@@ -1267,6 +1267,7 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 	struct retro_pixel_setup setup;
 	struct retro_vertex *vertices;
 	int unit;
+	BOOL meter;
 	Uint64 started = SDL_GetTicksNS(), prepared;
 
 	if (!vertices_reserve(vertex_count))
@@ -1279,11 +1280,25 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 		vertex_state(&state);
 		vertices_run(program, &state, draw, 1, vertices);
 	}
-	if (!retro_pixel_prepare(&setup, &vertices[0]))
+	meter = program && !device.fixed_function && retro_meter_shader();
+	if (meter)
+	{
+		vertices_run(program, &state, draw, vertex_count, vertices);
+		if (!retro_meter_prepare(vertices, vertex_count))
+			return;
+		memset(&setup, 0, sizeof(setup));
+		setup.unit_stage[1] = setup.unit_stage[2] = setup.unit_stage[3] = -1;
+		setup.units = 1;
+		setup.texture_scale[0][0] = setup.texture_scale[0][1] = 1.0f;
+		setup.diffuse = TRUE;
+	}
+	else if (!retro_pixel_prepare(&setup, &vertices[0]))
+	{
 		return;
+	}
 	prepared = SDL_GetTicksNS();
 	statistics.pixel_time += prepared - started;
-	if (program)
+	if (program && !meter)
 	{
 		unsigned long stages = 0;
 
@@ -1294,7 +1309,7 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 		if (!result)
 			vertices_run(program, &state, draw, vertex_count, vertices);
 	}
-	if (!result)
+	if (!result && !meter)
 		retro_pixel_vertex_colors(vertices, vertex_count);
 	statistics.vertices += vertex_count;
 	started = prepared;

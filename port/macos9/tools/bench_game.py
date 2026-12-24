@@ -32,18 +32,28 @@ COMPILERS = {"ppc": ["powerpc-linux-gnu-gcc", "-mcpu=750"], "x86": X86}
 MAC_PREFIX = "port/macos9/include/halo_macos9_prefix.h"
 
 
-def sdl(target):
+def sdl(target, window=False):
     source = BENCH / "SDL3"
     if not source.is_dir():
         subprocess.check_call(["git", "clone", "-q", "--depth", "1", "--branch", SDL_TAG, SDL_URL, str(source)])
-    build = BENCH / target / "sdl"
+    build = BENCH / target / ("sdl-window" if window else "sdl")
+    off = [name for name in SDL_OFF if name != "X11"] if window else SDL_OFF
+    libraries = BENCH / target / "libraries"
+    if window:
+        # (the names a linker looks for, which only the 64-bit packages have)
+        libraries.mkdir(parents=True, exist_ok=True)
+        for library in sorted(Path("/usr/lib/i386-linux-gnu").glob("lib*.so.*")):
+            link = libraries / (library.name.split(".so.")[0] + ".so")
+            if not link.exists():
+                link.symlink_to(library)
     if not (build / "libSDL3.a").exists():
         compiler = COMPILERS[target]
         subprocess.check_call(
             ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja", "-DCMAKE_SYSTEM_NAME=Linux",
              f"-DCMAKE_SYSTEM_PROCESSOR={'ppc' if target == 'ppc' else 'i686'}", f"-DCMAKE_C_COMPILER={compiler[0]}",
              f"-DCMAKE_C_FLAGS={' '.join(compiler[1:])}", "-DCMAKE_BUILD_TYPE=Release", "-DSDL_STATIC=ON",
-             "-DSDL_UNIX_CONSOLE_BUILD=ON", *[f"-DSDL_{name}=OFF" for name in SDL_OFF]], stdout=subprocess.DEVNULL)
+             "-DSDL_UNIX_CONSOLE_BUILD=ON", *[f"-DSDL_{name}=OFF" for name in off],
+             *([f"-DCMAKE_LIBRARY_PATH={libraries.resolve()}", "-DSDL_X11_XTEST=OFF"] if window else [])], stdout=subprocess.DEVNULL)
         subprocess.check_call(["ninja", "-C", str(build)], stdout=subprocess.DEVNULL)
     return source / "include", build / "libSDL3.a"
 
@@ -96,10 +106,10 @@ def semantics(target):
                                "port/include/xdk", "--output", str(BENCH / target / f"{name}_msvc_semantics.h")])
 
 
-def build(target, release, jobs, retro=False, net=False):
+def build(target, release, jobs, retro=False, net=False, window=False):
     folder = BENCH / target
     folder.mkdir(parents=True, exist_ok=True)
-    include, library = sdl(target)
+    include, library = sdl(target, window)
     semantics(target)
     units = linux_units(release)
     units["port/macos9/tools/state_trace.c"] = units["port/linux/game/network_test.c"]
@@ -166,7 +176,7 @@ def build(target, release, jobs, retro=False, net=False):
         print(f"{source}:", "\n".join(line for line in errors.splitlines() if "error" in line)[:600])
     if failed:
         return 1
-    program = folder / ("halo-net" if net and target == "ppc" else "halo-retro" if retro else "halo" if not release else "halo-release")
+    program = folder / ("halo-window" if window else "halo-net" if net and target == "ppc" else "halo-retro" if retro else "halo" if not release else "halo-release")
     compiler = COMPILERS[target][:3] if target == "x86" else COMPILERS[target]
     listing = objects / f"{program.name}.txt"
     listing.write_text("\n".join(json.dumps(output) for *_, output in results))
@@ -195,10 +205,14 @@ def main():
                         help="with the OpenGL 1.1 renderer, written down (gl_recorder.c, gl_replay.c): halo-retro")
     parser.add_argument("--net", action="store_true",
                         help="with this machine's sockets, for games between builds (ppc's is halo-net)")
+    parser.add_argument("--window", action="store_true",
+                        help="x86 with the PC's own renderer and an X11 window, for what a scene should look like "
+                             "(Xvfb and Mesa's i386 packages: libgl1-mesa-dri:i386 libgl1:i386 libx11-6:i386 "
+                             "libxext6:i386 libxcursor1:i386 libxi6:i386 libxrandr2:i386 libxss1:i386): halo-window")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count())
     args = parser.parse_args()
     os.chdir(ROOT)
-    return max(build(target, args.release, args.jobs, args.retro, args.net) for target in args.targets)
+    return max(build(target, args.release, args.jobs, args.retro, args.net, args.window) for target in args.targets)
 
 
 if __name__ == "__main__":

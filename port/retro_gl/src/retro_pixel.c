@@ -483,6 +483,8 @@ static int stage_kind(const struct retro_vertex *vertex, int stage, int *parts)
 			(alpha > 0.004f ? _part_alpha : alpha < -0.004f ? _part_alpha | _part_alpha_inverse : 0);
 		return *parts ? _stage_modulate : _stage_masked;
 	}
+	/* (added: and the alpha has nothing of it, white or black) */
+	*parts = _part_color;
 	for (other = 0; other < 4; other++)
 		for (component = 0; component < 4; component++)
 			textures[other][component] = 0.0f;
@@ -490,6 +492,8 @@ static int stage_kind(const struct retro_vertex *vertex, int stage, int *parts)
 	for (component = 0; component < 4; component++)
 		textures[stage][component] = 1.0f;
 	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, with);
+	/* (a unit adds a color: noise that is only in the alpha is left out) */
+	with[3] = without[3];
 	return color_difference(with, without) > 0.004f ? _stage_add : _stage_unused;
 }
 
@@ -606,7 +610,7 @@ static void unit_multiply(int unit, int parts, int scale)
 
 /* a unit's addition, the alpha multiplied: what GL_ADD is, spelled out, as
 ATI's driver for Mac OS 9 draws GL_ADD's alpha wrong on the second unit */
-static void unit_add(void)
+static void unit_add(int parts)
 {
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_COMBINE);
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_RGB, RGL_ADD);
@@ -614,8 +618,8 @@ static void unit_add(void)
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_RGB, RGL_SRC_COLOR);
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_RGB, RGL_PREVIOUS);
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_RGB_SCALE, 1);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_ALPHA, RGL_MODULATE);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_ALPHA, RGL_TEXTURE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_ALPHA, parts & _part_alpha ? RGL_MODULATE : RGL_REPLACE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_ALPHA, parts & _part_alpha ? RGL_TEXTURE : RGL_PREVIOUS);
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_ALPHA, RGL_SRC_ALPHA);
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
 }
@@ -748,6 +752,66 @@ static void neighbours_set(const struct judgement *key, BOOL white)
 	}
 }
 
+/* the shader's color is all white with its textures so */
+static BOOL neighbours_white(const struct retro_vertex *vertex)
+{
+	float diffuse[4], specular[4], color[4];
+
+	vertex_inputs(vertex, diffuse, specular);
+	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])neighbours, color);
+	return color[0] > 0.99f && color[1] > 0.99f && color[2] > 0.99f;
+}
+
+/* a texture's color changes the result while the mask's alpha is so */
+static BOOL shows_with(const struct retro_vertex *vertex, int stage, int mask, float alpha)
+{
+	float diffuse[4], specular[4], textures[4][4], with[4], without[4];
+
+	vertex_inputs(vertex, diffuse, specular);
+	memcpy(textures, neighbours, sizeof(textures));
+	textures[mask][3] = alpha;
+	textures[stage][0] = textures[stage][1] = textures[stage][2] = 0.5f;
+	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, with);
+	textures[stage][0] = textures[stage][1] = textures[stage][2] = 0.0f;
+	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, without);
+	with[3] = without[3];
+	return color_difference(with, without) > 0.004f;
+}
+
+/* two textures of which a third's alpha takes one or the other (the sand and
+the grass of a ground): the units would multiply both, so only the one that
+most of the mask takes is drawn, everywhere */
+static void judge_blends(const struct retro_vertex *vertex, const struct judgement *key, struct judgement *found)
+{
+	int mask, one, other;
+
+	neighbours_set(key, FALSE);
+	for (one = 0; one < D3DTSS_MAXSTAGES; one++)
+	{
+		if (found->kinds[one] != _stage_modulate || !(found->parts[one] & _part_color))
+			continue;
+		for (other = 0; other < D3DTSS_MAXSTAGES; other++)
+		{
+			if (other == one || found->kinds[other] != _stage_modulate || !(found->parts[other] & _part_color))
+				continue;
+			for (mask = 0; mask < D3DTSS_MAXSTAGES; mask++)
+			{
+				float taken;
+
+				if (!shows_with(vertex, one, mask, 1.0f) || shows_with(vertex, one, mask, 0.0f) ||
+					shows_with(vertex, other, mask, 1.0f) || !shows_with(vertex, other, mask, 0.0f))
+				{
+					continue;
+				}
+				taken = averages[mask][3] >= 0.5f ? 1.0f : 0.0f;
+				found->kinds[taken > 0.0f ? other : one] = _stage_unused;
+				found->textures[mask][3] = taken;
+				return;
+			}
+		}
+	}
+}
+
 static struct judgement *judgement_find(const struct retro_vertex *vertex, unsigned long registers)
 {
 	enum { COUNT = 512 };
@@ -755,8 +819,8 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	const DWORD *state = D3D__RenderState;
 	struct judgement key, *found;
 	unsigned long hash;
-	int index, stage, look;
-	BOOL kept = FALSE;
+	int index, stage, look, added = 0, now = 0;
+	BOOL kept = FALSE, hidden;
 
 	memset(&key, 0, sizeof(key));
 	key.shader = retro_pixel_hash();
@@ -784,11 +848,28 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 
 		if (registers & (1UL << (_register_t0 + stage)) && mode != _mode_none && mode != _mode_passthru && mode != _mode_clip_plane && mode != _mode_dot_st && mode != _mode_dot_product)
 			retro_texture_average(retro_device_texture(stage), retro_device_palette(stage), average);
+		/* (the same noise twice, of which a plasma takes the difference:
+		twice its average would be the plasma at its brightest, everywhere) */
+		for (index = 0; index < stage; index++)
+		{
+			const D3DBaseTexture *one = retro_device_texture(index), *other = retro_device_texture(stage);
+			int component;
+
+			if (!one || !other || one->Data != other->Data || one->Format != other->Format || !(registers & (1UL << (_register_t0 + index))))
+				continue;
+			for (component = 0; component < 4; component++)
+			{
+				averages[index][component] = unit_clamp(average[component] + 0.1f);
+				average[component] = unit_clamp(average[component] - 0.1f);
+			}
+			break;
+		}
 		memcpy(averages[stage], average, sizeof(average));
-		/* (in 16 steps, as the answers are kept by it) */
-		for (index = 0; index < 4; index++)
-			key.averages[stage][index] = (unsigned char)((int)(average[index] * 15.0f + 0.5f) * 17);
 	}
+	/* (in 16 steps, as the answers are kept by it) */
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+		for (index = 0; index < 4; index++)
+			key.averages[stage][index] = (unsigned char)((int)(averages[stage][index] * 15.0f + 0.5f) * 17);
 	key.used = TRUE;
 	hash = key.shader;
 	for (index = 0; index < 19; index++)
@@ -805,22 +886,38 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 		return found;
 	*found = key;
 	textures_white(found->textures);
-	for (look = 0; look < 2 && !kept; look++)
+	for (look = 0; look < 2 && (!kept || hidden); look++)
 	{
+		hidden = FALSE;
 		/* (white neighbours can hide every texture: a model that all shines
-		and glows is white whatever it has on it. Then their averages) */
+		and glows is white whatever it has on it, but for its alpha and for
+		what darkens the whole. Then their averages) */
 		neighbours_set(&key, look == 0);
+		/* (what is added stays so, and is black to the others: a sky's blue
+		hides its stars) */
+		for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+			if (added & 1 << stage)
+				memset(neighbours[stage], 0, sizeof(neighbours[stage]));
 		for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 		{
 			DWORD mode = (state[D3DRS_PSTEXTUREMODES] >> (stage * 5)) & 0x1f;
 			int parts = 0, component;
+			BOOL drawn;
 
+			if (added & 1 << stage)
+				continue;
+			for (component = 0; component < 4; component++)
+				found->textures[stage][component] = 1.0f;
 			found->kinds[stage] = _stage_unused;
 			if (!(registers & (1UL << (_register_t0 + stage))) || mode != _mode_project2d)
 				continue;
 			found->kinds[stage] = (signed char)stage_kind(vertex, stage, &parts);
 			found->parts[stage] = (unsigned char)parts;
-			kept |= found->kinds[stage] == _stage_modulate || found->kinds[stage] == _stage_add;
+			drawn = (found->kinds[stage] == _stage_modulate && parts & _part_color) || found->kinds[stage] == _stage_add;
+			kept |= drawn;
+			hidden |= look == 0 && !drawn && neighbours_white(vertex);
+			if (found->kinds[stage] == _stage_add)
+				now |= 1 << stage;
 			if (found->kinds[stage] == _stage_add && !retro_gl_capabilities.env_add)
 				found->kinds[stage] = _stage_unused;
 			/* (an added texture is black in the vertices' color, given by a unit
@@ -833,7 +930,9 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 			else if ((parts & _part_alpha_inverse) && retro_gl_capabilities.env_combine)
 				found->textures[stage][3] = 0.0f;
 		}
+		added = now;
 	}
+	judge_blends(vertex, &key, found);
 	return found;
 }
 
@@ -841,7 +940,7 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 {
 	unsigned long registers = shader_registers();
 	struct judgement *judged;
-	int stage, unit = 0, pass, scaled_unit = -1;
+	int stage, unit = 0, pass, scaled_unit = -1, kept = 0, place;
 	unsigned long scaled_stages = 0;
 
 	shader_log(registers);
@@ -851,13 +950,28 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 	memcpy(vertex_textures, averages, sizeof(vertex_textures));
 	/* (the textures multiplied in first, into the vertices' color, then the
 	added ones: base * t0 + t1 + t2) */
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		/* (a unit is kept for what is added, where it is more than a faint
+		glow: a sky is its stars, times a noise, and then its blue) */
+		if (judged->kinds[stage] == _stage_add && averages[stage][0] + averages[stage][1] + averages[stage][2] > 0.15f &&
+			retro_gl_capabilities.texture_units > 1)
+			kept = 1;
+	}
 	for (pass = _stage_modulate; pass <= _stage_add; pass++)
 	{
-		for (stage = 0; stage < D3DTSS_MAXSTAGES && unit < retro_gl_capabilities.texture_units; stage++)
+		int units = retro_gl_capabilities.texture_units - (pass == _stage_modulate ? kept : 0);
+
+		for (place = 0; place < 2 * D3DTSS_MAXSTAGES && unit < units; place++)
 		{
 			struct retro_texture texture;
+			BOOL dark;
 
-			if (judged->kinds[stage] != pass)
+			/* (a texture mostly black before the others: its average, in its
+			place, would leave nothing of what it is multiplied with) */
+			stage = place % D3DTSS_MAXSTAGES;
+			dark = averages[stage][0] + averages[stage][1] + averages[stage][2] < 0.3f;
+			if (judged->kinds[stage] != pass || dark != (place < D3DTSS_MAXSTAGES))
 				continue;
 			if (!retro_texture_get(retro_device_texture(stage), retro_device_palette(stage), &texture))
 			{
@@ -869,7 +983,7 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 			}
 			unit_texture(unit, stage, &texture, pass == _stage_add ? RGL_ADD : RGL_MODULATE);
 			if (pass == _stage_add && retro_gl_capabilities.env_combine)
-				unit_add();
+				unit_add(judged->parts[stage]);
 			memcpy(vertex_textures[stage], judged->textures[stage], sizeof(vertex_textures[stage]));
 			setup->unit_stage[unit] = stage;
 			setup->texture_scale[unit][0] = texture.coordinate_scale[0];
@@ -904,4 +1018,30 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 	setup->diffuse = TRUE;
 	setup->passes = 1;
 	return TRUE;
+}
+
+void retro_pixel_meter(const struct retro_vertex *vertex, float order, float *result)
+{
+	float diffuse[4], specular[4], textures[4][4];
+
+	memset(textures, 0, sizeof(textures));
+	textures[0][0] = textures[0][1] = textures[0][2] = order;
+	textures[0][3] = 1.0f;
+	vertex_inputs(vertex, diffuse, specular);
+	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, result);
+}
+
+void retro_pixel_bind_plain(RGLuint name)
+{
+	int unit;
+
+	for (unit = 1; unit < retro_gl_capabilities.texture_units; unit++)
+	{
+		unit_select(unit);
+		RGL.rgl_glDisable(RGL_TEXTURE_2D);
+	}
+	unit_select(0);
+	RGL.rgl_glEnable(RGL_TEXTURE_2D);
+	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, name);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_MODULATE);
 }

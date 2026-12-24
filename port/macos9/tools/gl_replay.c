@@ -82,7 +82,17 @@ static void describe(unsigned mode, unsigned count, unsigned arrays, const float
 {
 	static int number;
 	int unit, value, was = get(GL_ACTIVE_TEXTURE);
+	unsigned char uniform[4];
 
+	if (!(arrays & 0x100))
+	{
+		float current[4];
+
+		glGetFloatv(GL_CURRENT_COLOR, current);
+		for (unit = 0; unit < 4; unit++)
+			uniform[unit] = (unsigned char)(current[unit] * 255.0f + 0.5f);
+		color = uniform;
+	}
 	printf("draw %d: mode %u, %u indices, arrays %x, at %g %g %g %g to %g %g, color %u %u %u %u, blend %d %x %x, "
 		"alpha test %d %x %g, depth %d %x\n", number++, mode, count, arrays, position[0], position[1], position[2],
 		position[3], position[(vertices > 2 ? 2 : 0) * 4], position[(vertices > 2 ? 2 : 0) * 4 + 1], color[0], color[1],
@@ -110,6 +120,29 @@ static void describe(unsigned mode, unsigned count, unsigned arrays, const float
 		{
 			glGetTexEnviv(GL_TEXTURE_ENV, names[index], &value);
 			printf(" %x", value);
+		}
+		/* GL_REPLAY_TEXTURES=1: and the texture, in texture-NUMBER.ppm */
+		if (getenv("GL_REPLAY_TEXTURES"))
+		{
+			char name[64];
+			unsigned char *texels;
+			int width, height;
+			FILE *file;
+
+			glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
+			glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
+			snprintf(name, sizeof(name), "texture-%d.ppm", get(GL_TEXTURE_BINDING_2D));
+			texels = malloc((size_t)width * height * 3);
+			glPixelStorei(GL_PACK_ALIGNMENT, 1);
+			glGetTexImage(GL_TEXTURE_2D, 0, GL_RGB, GL_UNSIGNED_BYTE, texels);
+			file = fopen(name, "wb");
+			if (file)
+			{
+				fprintf(file, "P6 %d %d 255\n", width, height);
+				fwrite(texels, 3, (size_t)width * height, file);
+				fclose(file);
+			}
+			free(texels);
 		}
 		if (arrays >> unit & 1)
 			printf(", at %g %g", texture[unit * vertices * 4], texture[unit * vertices * 4 + 1]);

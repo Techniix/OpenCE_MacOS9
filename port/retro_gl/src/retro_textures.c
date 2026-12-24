@@ -973,7 +973,7 @@ void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 	} kept[COUNT], *slot;
 	struct xgpu_texture_description description;
 	const D3DCOLOR *colors = palette && palette->Data ? PLATFORM_PHYSICAL_TO_VIRTUAL(palette->Data) : NULL;
-	unsigned long address, offset, level, index, count, sum[4] = { 0, 0, 0, 0 };
+	unsigned long address, offset, level, index, count, strips, sum[4] = { 0, 0, 0, 0 };
 	unsigned long *texels;
 	unsigned char kind;
 	int component;
@@ -1001,10 +1001,25 @@ void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 		slot->generation = memory_watch_generation(address, 64);
 		for (component = 0; component < 4; component++)
 			slot->color[component] = 1.0f;
-		texels = count && count <= 256 * 256 ? malloc(count * sizeof(*texels)) : NULL;
+		/* (a large texture without mipmaps: sixteen strips of its blocks
+		stand for a compressed one) */
+		strips = kind_compressed(kind) && description.height > 64 ? 16 : 0;
+		if (strips)
+			count = description.width * 4 * strips;
+		texels = count && count <= 1024 * 1024 ? malloc(count * sizeof(*texels)) : NULL;
 		if (texels)
 		{
-			if (kind_compressed(kind))
+			if (strips)
+			{
+				unsigned long row = (description.width + 3) / 4 * (kind == _texel_dxt1 ? 8 : 16);
+				unsigned long strip;
+
+				for (strip = 0; strip < strips; strip++)
+					dxt_decode_level(kind, (const unsigned char *)address + offset +
+						(strip * 2 + 1) * (description.height / 4) / (strips * 2) * row, description.width, 4,
+						texels + strip * description.width * 4);
+			}
+			else if (kind_compressed(kind))
 				dxt_decode_level(kind, (const unsigned char *)address + offset, description.width,
 					description.height, texels);
 			else
@@ -1202,4 +1217,53 @@ unsigned int hud_hires_png_texture(const void *png, unsigned long size, unsigned
 	for (; fit_width > 1 || fit_height > 1; fit_width /= 2, fit_height /= 2)
 		(*levels)++;
 	return name;
+}
+
+unsigned long *retro_texture_texels(const D3DBaseTexture *texture, unsigned long *width, unsigned long *height)
+{
+	struct xgpu_texture_description description;
+	const unsigned char *source = PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data);
+	unsigned long *texels;
+	unsigned char kind;
+
+	xgpu_texture_describe(texture->Format, texture->Size, &description);
+	if (description.cube_map || description.depth > 1 || description.width > 1024 || description.height > 1024)
+		return NULL;
+	kind = format_information(description.format).kind;
+	texels = malloc(description.width * description.height * sizeof(*texels));
+	if (!texels)
+		return NULL;
+	if (kind_compressed(kind))
+	{
+		dxt_decode_level(kind, source, description.width, description.height, texels);
+	}
+	else if (!decode_level(&description, source, NULL, texels))
+	{
+		free(texels);
+		return NULL;
+	}
+	memory_watch_protect((unsigned long)source, level_bytes(&description, 0));
+	*width = description.width;
+	*height = description.height;
+	return texels;
+}
+
+unsigned long retro_texture_generation(const D3DBaseTexture *texture)
+{
+	struct xgpu_texture_description description;
+
+	xgpu_texture_describe(texture->Format, texture->Size, &description);
+	return memory_watch_generation((unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data), level_bytes(&description, 0));
+}
+
+void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long width, unsigned long height)
+{
+	if (!*name)
+		RGL.rgl_glGenTextures(1, name);
+	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, *name);
+	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG_FILTER, RGL_LINEAR);
+	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN_FILTER, RGL_LINEAR);
+	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_S, RGL_CLAMP);
+	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_T, RGL_CLAMP);
+	upload_level(0, RGL_RGBA4, rgba, width, height);
 }

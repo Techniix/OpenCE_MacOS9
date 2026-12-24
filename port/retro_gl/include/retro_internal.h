@@ -152,6 +152,15 @@ a render target, out of memory): the stage is then left out */
 int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, struct retro_texture *result);
 void retro_textures_begin_frame(unsigned long frame);
 void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result);
+/* its largest level's texels, for free() (NULL: a kind these have not), and a
+number that changes when they are written */
+unsigned long *retro_texture_texels(const D3DBaseTexture *texture, unsigned long *width, unsigned long *height);
+unsigned long retro_texture_generation(const D3DBaseTexture *texture);
+/* a texture of the caller's own, made (0) or made again */
+void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long width, unsigned long height);
+/* the HUD's meters (retro_meter.c) */
+int retro_meter_shader(void);
+int retro_meter_prepare(struct retro_vertex *vertices, unsigned long count);
 /* a texture was deleted: its name may be given again (retro_pixel.c) */
 void retro_pixel_texture_gone(RGLuint name);
 /* whether a texture's texels are a render target's (the device knows) */
@@ -193,6 +202,10 @@ stage's each component, 1 or 0 */
 unsigned long retro_pixel_textures(void);
 /* their values, 4 to a stage */
 const float *retro_pixel_texture_values(void);
+/* what the combiners make of a meter's texel, whole, of that luminance; and a
+texture alone on the first unit, times the vertices' color */
+void retro_pixel_meter(const struct retro_vertex *vertex, float order, float *result);
+void retro_pixel_bind_plain(RGLuint name);
 void retro_pixel_vertex_colors(struct retro_vertex *vertices, unsigned long count);
 
 float retro_dword_to_float(DWORD value);
