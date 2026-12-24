@@ -157,6 +157,9 @@ enum
 	_distributed_message_map_vote = 94,
 	_distributed_message_map_vote_choice = 95,
 
+	/* the host's world's number, which its objects follow (reliably, to one
+	client, when it asks for them): nothing but the header */
+	_distributed_message_checkpoint = 96,
 	NUMBER_OF_DISTRIBUTED_MESSAGES
 };
 
@@ -219,6 +222,11 @@ struct distributed_message_header
 	byte type;
 	byte count;
 	long game_time;
+	/* the host's world: its own number for each game (and each checkpoint a
+	co-op game goes back to), which it tells each client before its objects
+	(_distributed_message_checkpoint); a message of another is not taken.
+	0: in no game's world (the lobby's messages) */
+	unsigned long checkpoint_epoch;
 };
 
 /* a vector in 16-bit parts: a unit vector's of 1/32767, a velocity's of
@@ -232,7 +240,7 @@ struct distributed_vector
 
 /* (what goes on the wire, as it is on every machine) */
 typedef char distributed_message_header_size_assert[
-	sizeof(struct distributed_message_header) == 8 ? 1 : -1];
+	sizeof(struct distributed_message_header) == 12 ? 1 : -1];
 typedef char distributed_message_header_game_time_offset_assert[
 	offsetof(struct distributed_message_header, game_time) == 4 ? 1 : -1];
 typedef char distributed_vector_size_assert[sizeof(struct distributed_vector) == 6 ? 1 : -1];
@@ -251,6 +259,10 @@ a longer message is split where a batch is full */
 
 /* ---------- prototypes/NETWORK_DISTRIBUTED.C */
 
+/* (the host) its world's number, to a client that asks for its objects; and
+(a client) whether it has had them, before which it sends nothing else */
+void distributed_checkpoint_to_machine(long machine_index);
+boolean distributed_checkpoint_ready(void);
 /* sends a message (its header filled in here) where destination says: the
 unreliable ones gathered into one datagram a machine each tick */
 void distributed_send(void *message, byte type, short count, word size, short destination);

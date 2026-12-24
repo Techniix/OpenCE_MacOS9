@@ -692,6 +692,7 @@ static void map_share_fill_header(
 	byte type,
 	word size)
 {
+	header->checkpoint_epoch = 0;
 	header->header = 0;
 	build_message_header(&header->header, size, 2, 0);
 	header->type = type;

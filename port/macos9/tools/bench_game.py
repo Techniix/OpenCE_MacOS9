@@ -104,6 +104,7 @@ def build(target, release, jobs, retro=False, net=False):
     units = linux_units(release)
     units["port/macos9/tools/state_trace.c"] = units["port/linux/game/network_test.c"]
     units["port/macos9/tools/sampler.c"] = ["-O2"]
+    units["port/macos9/tools/slow_clock.c"] = ["-O2", "-D_GNU_SOURCE", "-D_FILE_OFFSET_BITS=64", "-D_TIME_BITS=64"]
     if target == "ppc":
         units["port/macos9/src/msvc_gcc.c"] = ["-O2"]
         units["port/macos9/src/start.c"] = ["-O2"]
@@ -170,6 +171,8 @@ def build(target, release, jobs, retro=False, net=False):
     listing = objects / f"{program.name}.txt"
     listing.write_text("\n".join(json.dumps(output) for *_, output in results))
     code = subprocess.run([*compiler, *(["-static"] if target == "ppc" else []), "-no-pie", "-g", "-Wl,--gc-sections", "-Wl,--wrap=objects_update",
+                           "-Wl,--wrap=__clock_gettime64", "-Wl,--wrap=__gettimeofday64",
+                           "-Wl,--wrap=clock_gettime", "-Wl,--wrap=gettimeofday",
                            # (SDL's waits too: port/macos9/src/threads.c)
                            *([f"-Wl,--wrap=SDL_{name}" for name in ("GL_GetProcAddress", "CreateWindow", "GL_CreateContext",
                                                                      "GL_MakeCurrent", "GL_SetSwapInterval", "GL_SwapWindow")]

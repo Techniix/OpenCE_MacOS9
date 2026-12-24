@@ -1,4 +1,4 @@
-version 41
+version 44
 bound CHAT_TEXT_SIZE 64
 bound DISCORD_ID_SIZE 24
 bound DISCORD_NAME_SIZE 40
@@ -7,9 +7,11 @@ bound DISTRIBUTED_CLIENT_BUILD_MODS_SIZE 512
 bound DISTRIBUTED_CLIENT_BUILD_NUMBER_SIZE 12
 bound DISTRIBUTED_CLIENT_BUILD_REPOSITORY_SIZE 144
 bound DISTRIBUTED_CLIENT_BUILD_VERSION_SIZE 64
+bound DISTRIBUTED_DECK_SIZE 4 + 2 + 12 + 6 + 1 + 1 + 2
 bound DISTRIBUTED_INPUT_HISTORY 4
 bound DISTRIBUTED_RELAYED_ACTION_MAXIMUM_SIZE 14 + 2 * (DISTRIBUTED_INPUT_HISTORY - 1)
 bound DISTRIBUTED_RELAYED_ACTION_MINIMUM_SIZE 14
+bound DISTRIBUTED_SCRIPTED_POSE_SIZE 5 * 6
 bound DISTRIBUTED_UNIT_STATE_MAXIMUM_SIZE 3 + 4 + (4 + 2) + (12 + 3 * 6) + 2 + 2 * 2 + 4 * 2 + 2 * NUMBER_OF_PLAYER_POWERUPS + 2 + 1
 bound DISTRIBUTED_UNIT_STATE_MINIMUM_SIZE 3
 bound GAME_ALLEGIANCE_BITVECTOR_LONGS 4
@@ -64,6 +66,7 @@ enum _distributed_message_batch 16
 enum _distributed_message_chat_config 89
 enum _distributed_message_chat_down 88
 enum _distributed_message_chat_up 87
+enum _distributed_message_checkpoint 96
 enum _distributed_message_client_build 92
 enum _distributed_message_client_identity 18
 enum _distributed_message_client_ready 9
@@ -127,9 +130,11 @@ enum _distributed_unit_friendly_fire_bit 2
 enum _distributed_unit_killed_by_vehicle_bit 3
 enum _distributed_unit_part_camouflage_bit 4
 enum _distributed_unit_part_damage_bit 2
+enum _distributed_unit_part_deck_bit 7
 enum _distributed_unit_part_killer_bit 5
 enum _distributed_unit_part_powerups_bit 3
 enum _distributed_unit_part_riding_bit 0
+enum _distributed_unit_part_scripted_pose_bit 6
 enum _distributed_unit_part_up_bit 1
 enum _distributed_unit_placed_bit 1
 enum _distributed_unit_predicted_bit 7
@@ -180,7 +185,7 @@ fields client_game_update 1134bf6a029b
 fields client_graceful_game_exit_postgame 678699dea271
 fields client_graceful_game_exit_pregame 678699dea271
 fields client_host_crashed_cry_for_help 52eb2291ec03
-fields client_join_game_request 20da8c4f815f
+fields client_join_game_request d7dd965724e6
 fields client_join_new_host 52eb2291ec03
 fields client_loaded 678699dea271
 fields client_map_is_precached_pregame 0073b9d65051
@@ -208,7 +213,7 @@ fields server_pregame_keep_alive 678699dea271
 fields server_remove_player_ingame 1718d4189972
 fields server_switch_to_pregame 678699dea271
 layout HALO_PORT_NETWORK_GAME_LOCAL_DATA_OFFSET (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0x36)
-layout HALO_PORT_NETWORK_GAME_SIZE (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0x3A)
+layout HALO_PORT_NETWORK_GAME_SIZE (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0x3A + HALO_PORT_NETWORK_GAME_CONTENT_SIZE)
 layout HALO_PORT_NETWORK_GAME_VARIANT_OPTIONS_OFFSET (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0xA)
 size message_client_add_player_request_ingame 0x20
 size message_client_add_player_request_pregame 0x20
@@ -218,7 +223,7 @@ size message_client_game_update 0x88
 size message_client_graceful_game_exit_postgame 0x04
 size message_client_graceful_game_exit_pregame 0x04
 size message_client_host_crashed_cry_for_help 0x10
-size message_client_join_game_request 0x70 + 170 + 64
+size message_client_join_game_request 0x70 + 170 + 64 + 2
 size message_client_join_new_host 0x10
 size message_client_loaded 0x04
 size message_client_map_is_precached_pregame 0x100
@@ -291,7 +296,7 @@ struct distributed_map_share_source 940f8a4c9849
 struct distributed_map_vote_choice e0aa3fb40224
 struct distributed_map_vote_choice_entry b8e5a595dbad
 struct distributed_map_vote_status 524c63fc37e2
-struct distributed_message_header 0e026a4933a1
+struct distributed_message_header 5bc35a4ad92a
 struct distributed_object_change 343e570cfa1d
 struct distributed_object_change_message 4c3679cd4dae
 struct distributed_object_state 1b656bbda892

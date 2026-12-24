@@ -49,7 +49,8 @@ machines, 16 players) are 0x226 and 0x434. */
 /* (then the gametype's PC options, struct game_variant_options: 0x2C bytes) */
 #define HALO_PORT_NETWORK_GAME_VARIANT_OPTIONS_OFFSET (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0xA)
 #define HALO_PORT_NETWORK_GAME_LOCAL_DATA_OFFSET (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0x36)
-#define HALO_PORT_NETWORK_GAME_SIZE (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0x3A)
+#define HALO_PORT_NETWORK_GAME_CONTENT_SIZE 64
+#define HALO_PORT_NETWORK_GAME_SIZE (HALO_PORT_NETWORK_GAME_PLAYERS_END + 0x3A + HALO_PORT_NETWORK_GAME_CONTENT_SIZE)
 
 /* ---------- system link protocol
 
@@ -65,8 +66,20 @@ client does not join a host of another version, but tells the player which
 is newer (network_client_manager.c). A host advertises it, with its netcode,
 in its game's advertisement's reserved bytes (network_server_message_handler.c),
 which hosts built before there was a version send as zeros: version 0.
-Raise it with any change to what the machines send each other. */
-#define HALO_PORT_NETWORK_VERSION 41
+Raise it with any change to what the machines send each other.
+Version 44 is OpenCE's own numbering again: what its versions 43 to 46 send
+each other in a game on the Xbox game's maps (NETCODE.md). */
+#define HALO_PORT_NETWORK_VERSION 44
+/* the versions of OpenCE this one plays with (its own says of 43 to 46 that
+each plays with the others) */
+#define HALO_PORT_NETWORK_VERSION_OLDEST 43
+#define HALO_PORT_NETWORK_VERSION_NEWEST 46
+#define HALO_PORT_NETWORK_VERSION_PLAYS(theirs) \
+	((unsigned int)(theirs) >= HALO_PORT_NETWORK_VERSION_OLDEST && \
+		(unsigned int)(theirs) <= HALO_PORT_NETWORK_VERSION_NEWEST)
+/* what a newer build's join says it can do besides, in its version's high
+bits (only to a host that says it takes them, which this one does not) */
+#define HALO_PORT_JOIN_VERSION(value) ((value) & 0x1FFF)
 /* ... the advertisement's reserved bytes: the version (a little-endian word),
 then flags, then the game's kind (an OpenCE gametype's mode, and Hardcore:
 port/linux/game/game_modes.h's game_modes_kind), for the server browser */

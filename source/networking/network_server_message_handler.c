@@ -451,6 +451,7 @@ struct message_client_join_game_request
 	refused the machine for its VPN asks for it) */
 	byte link_pass[170];
 	byte link_proof[64];
+	word network_version; /* port */
 };
 
 struct message_client_settings_request
@@ -796,7 +797,7 @@ boolean network_game_server_send_message_to_client_machine(
 	return network_game_server_write(connection, buffer, size, NULL, 1);
 }
 
-/* the game's settings as they go on the wire: port/macos9/src/net_order.c */
+/* port: the game's settings as they go on the wire (port/macos9/src/net_order.c) */
 static void const *network_game_server_settings_to_send(
 	void const *game,
 	long game_size)
@@ -931,7 +932,7 @@ boolean network_distributed_server_send_to_machine(
 	}
 	csmemcpy(buffer, message, size);
 #ifdef HALO_BIG_ENDIAN
-	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	/* port: to the order of the wire (port/macos9/src/net_order.c) */
 	net_order_message(buffer, size, TRUE);
 #endif
 	return network_game_server_write(network_game_server_get_connection(server), buffer, size, &address, 0);
@@ -961,7 +962,7 @@ boolean network_distributed_server_send_to_machine_reliably(
 		return FALSE;
 	csmemcpy(buffer, message, size);
 #ifdef HALO_BIG_ENDIAN
-	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	/* port: to the order of the wire (port/macos9/src/net_order.c) */
 	net_order_message(buffer, size, TRUE);
 #endif
 	return network_game_server_write(connection, buffer, size, NULL, 1);
@@ -994,7 +995,7 @@ boolean network_distributed_server_send_to_all_reliably(
 			{
 				csmemcpy(buffer, message, size);
 #ifdef HALO_BIG_ENDIAN
-				/* (to the order of the wire: port/macos9/src/net_order.c) */
+				/* port: to the order of the wire (port/macos9/src/net_order.c) */
 				net_order_message(buffer, size, TRUE);
 #endif
 				result &= network_game_server_write(connection, buffer, size, NULL, 1);
@@ -1428,7 +1429,7 @@ boolean network_game_server_handle_client_message(
 
 			case _message_type_data:
 #ifdef HALO_BIG_ENDIAN
-				/* (from the order of the wire) */
+				/* port: from the order of the wire */
 				net_order_message(message, message_buffer_size, FALSE);
 #endif
 				/* the distributed netcode's messages (port/linux/NETCODE.md) */
@@ -1670,7 +1671,7 @@ boolean network_game_server_handle_datagram(
 
 			case _message_type_data:
 #ifdef HALO_BIG_ENDIAN
-				/* (from the order of the wire) */
+				/* port: from the order of the wire */
 				net_order_message(message, datagram_size, FALSE);
 #endif
 				/* the distributed netcode's messages (port/linux/NETCODE.md) */
@@ -1877,7 +1878,7 @@ static boolean network_game_server_handle_message_client_broadcast_game_search(
 
 			network_game_generate_join_game_token(advertisement.join_game_token);
 #ifdef HALO_BIG_ENDIAN
-			/* (to the order of the wire) */
+			/* port: to the order of the wire */
 			net_order_advertisement(&advertisement);
 #endif
 			reply = create_network_game_message(
@@ -2033,6 +2034,16 @@ static boolean network_game_server_handle_message_client_join_game_request(
 			the countdown for ever */
 			boolean full = network_game_server_get_state(server, NULL) == _network_game_server_state_pregame &&
 				!network_game_has_free_player_slot(network_game_server_get_game(server));
+
+			/* port: what it plays with it says itself (a join by address has
+			seen no advertisement) */
+			if (!HALO_PORT_NETWORK_VERSION_PLAYS(HALO_PORT_JOIN_VERSION(join_game_request.network_version)))
+			{
+				network_event("a machine of network version %u asks to join: this one plays with %u to %u",
+					join_game_request.network_version, HALO_PORT_NETWORK_VERSION_OLDEST,
+					HALO_PORT_NETWORK_VERSION_NEWEST);
+				return FALSE;
+			}
 
 			/* port: its hardware id, as it tells it: hex only (anything else
 			left out), no more than its field; the host logs it, and refuses

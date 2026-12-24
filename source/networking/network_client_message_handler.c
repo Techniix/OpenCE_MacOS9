@@ -715,7 +715,7 @@ boolean network_game_client_handle_message(
 
 			case _message_type_data:
 #ifdef HALO_BIG_ENDIAN
-				/* (from the order of the wire) */
+				/* port: from the order of the wire */
 				net_order_message(message, message_size, FALSE);
 #endif
 				/* the distributed netcode's messages (port/linux/NETCODE.md),
@@ -801,7 +801,7 @@ static boolean network_game_client_handle_message_server_game_advertise(
 			_network_game_packet_class_advertisement))
 		{
 #ifdef HALO_BIG_ENDIAN
-			/* (from the order of the wire) */
+			/* port: from the order of the wire */
 			net_order_advertisement(&advertisement);
 #endif
 			if (transport_is_nonce(&advertisement, TRANSPORT_NONCE_LENGTH))
@@ -998,7 +998,7 @@ static boolean network_game_client_receive_game_settings_piece(
 			{
 				network_game_client_settings_staging_size = 0;
 #ifdef HALO_BIG_ENDIAN
-				/* (from the order of the wire) */
+				/* port: from the order of the wire */
 				net_order_game(&network_game_client_settings_staging, FALSE);
 #endif
 				result = network_game_client_game_settings_updated(client, &network_game_client_settings_staging);

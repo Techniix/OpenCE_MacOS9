@@ -81,6 +81,9 @@ struct network_game
 	/* port: the gametype's PC options (game_engine.h) */
 	struct game_variant_options variant_options;
 	struct network_game_local_data local_data;
+	/* port: what newer builds say which of the Master Chief Collection's maps
+	it is by: zero for every other map */
+	byte content[HALO_PORT_NETWORK_GAME_CONTENT_SIZE];
 };
 
 /* ---------- prototypes/EXAMPLE.C */

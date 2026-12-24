@@ -13,8 +13,10 @@ from harness import CHECK_FAILED, build, constant, enum_with, function, mutated,
 
 def generated(fault=None):
     header = read('port/linux/src/p2p.h')
-    version = constant(read('port/linux/include/halo_port_limits.h'), 'HALO_PORT_NETWORK_VERSION')
-    enums = '\n'.join([f'#define HALO_PORT_NETWORK_VERSION {version}',
+    limits = read('port/linux/include/halo_port_limits.h')
+    version = constant(limits, 'HALO_PORT_NETWORK_VERSION')
+    plays = re.search(r"#define HALO_PORT_NETWORK_VERSION_OLDEST.*?NEWEST\)\n", limits, re.S).group(0)
+    enums = '\n'.join([f'#define HALO_PORT_NETWORK_VERSION {version}', plays,
                        enum_with(header, 'P2P_LISTING_NAME_SIZE = 32'),
                        enum_with(header, 'P2P_LOBBY_SOURCE_ALL'),
                        enum_with(header, 'P2P_LOBBY_MAPS_YES'),

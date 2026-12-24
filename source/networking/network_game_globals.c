@@ -276,7 +276,7 @@ boolean network_distributed_client_send(
 	/* (the write swaps the header in place) */
 	csmemcpy(buffer, message, size);
 #ifdef HALO_BIG_ENDIAN
-	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	/* port: to the order of the wire (port/macos9/src/net_order.c) */
 	net_order_message(buffer, size, TRUE);
 #endif
 	/* (no address: the client's datagram socket is connected to the host,
@@ -297,7 +297,7 @@ boolean network_distributed_client_send_reliably(
 	/* (the write swaps the header in place) */
 	csmemcpy(buffer, message, size);
 #ifdef HALO_BIG_ENDIAN
-	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	/* port: to the order of the wire (port/macos9/src/net_order.c) */
 	net_order_message(buffer, size, TRUE);
 #endif
 	return network_game_client_write(network_game_client_get_connection(global_network_game_client),

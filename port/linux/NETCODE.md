@@ -329,6 +329,27 @@ game's flags also tell its clients whether the host is a dedicated server
 (`_network_game_cooperative_dedicated_bit`: its loading zones then ask for
 most of the living players).
 
+Then version 44 is OpenCE's own again (its versions 43 to 46 say of themselves
+that each plays with the others, and advertise 44), as far as a game on the
+Xbox game's maps goes. From 41:
+
+- every distributed message's header has the number of the host's world
+  (`checkpoint_epoch`), one more each game. The host tells a client its number
+  (message 96) when the client asks for its objects, and then the objects; the
+  client sends nothing but that asking until it has had them all, and neither
+  takes a message of another number;
+- a join request says the client's network version;
+- the game settings record ends with 64 bytes that name a Master Chief
+  Collection map: zero for every other;
+- a unit's state may have two more parts, where a script has the unit look
+  and where on a vehicle it stands. This version reads past them and never
+  sends them: standing on a moving vehicle is not carried here, so the host's
+  word corrects such a player, and the Collection's maps are not played.
+
+What OpenCE's newer builds send besides (lobby chat, previews, map ballots)
+goes only to machines that say they take it, or is dropped as a kind not
+known.
+
 `port/linux/network_format.txt` records the wire format of the current
 version (`tools/network_format.py`): `test_linux_port.py` fails when the
 sources' messages, kinds, bits, structs sent whole or the sizes of their

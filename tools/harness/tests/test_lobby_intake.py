@@ -21,9 +21,11 @@ def size(source, name):
 def generated(fault=None):
     source = read('port/linux/src/p2p_lobby.c')
     headers = read('port/linux/src/p2p_internal.h') + read('port/linux/src/p2p.h')
-    version = re.search(r"#define HALO_PORT_NETWORK_VERSION (\d+)", read('port/linux/include/halo_port_limits.h'))
+    limits = read('port/linux/include/halo_port_limits.h')
+    plays = re.search(r"#define HALO_PORT_NETWORK_VERSION_OLDEST.*?NEWEST\)\n", limits, re.S).group(0)
+    version = re.search(r"#define HALO_PORT_NETWORK_VERSION (\d+)", limits)
     config = ''.join(f'#define {name} {size(headers, name)}\n' for name in SIZES)
-    config += f'#define HALO_PORT_NETWORK_VERSION {version.group(1)}\n'
+    config += f'#define HALO_PORT_NETWORK_VERSION {version.group(1)}\n' + plays
     # (the file's constants: the listing's format and sizes, the windows and the queue's places)
     config += re.search(r"^enum\n\{\n\tLISTING_FORMAT.*?^\};\n", source, re.M | re.S).group(0)
     code = '\n'.join([structure(source, 'listing')] +
@@ -44,7 +46,7 @@ def test_case(case):
     # every listing of this version let in, however old
     ('return listing_current(&listing, retained);', 'return 1;'),
     # every version let in
-    ('if (listing.version != HALO_PORT_NETWORK_VERSION)', 'if (0)'),
+    ('if (!HALO_PORT_NETWORK_VERSION_PLAYS(listing.version))', 'if (0)'),
 ])
 def test_negative_control(fault):
     status, output = run(build('lobby_intake', generated(fault)), 'burst')

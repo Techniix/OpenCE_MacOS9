@@ -50,6 +50,12 @@ enum
 	_order_part_powerups_bit,
 	_order_part_camouflage_bit,
 	_order_part_killer_bit,
+	_order_part_scripted_pose_bit,
+	_order_part_deck_bit,
+
+	/* (these two are read past, whatever is in them) */
+	ORDER_SCRIPTED_POSE_SIZE = 5 * 6,
+	ORDER_DECK_SIZE = 28,
 };
 
 /* ---------- structures */
@@ -179,6 +185,8 @@ static byte *order_unit_state(
 		data = order_turn(data, end, 3, 4);
 		data = order_turn(data, end, TEST_FLAG(parts, _order_part_up_bit) ? 9 : 6, 2);
 	}
+	if (TEST_FLAG(parts, _order_part_deck_bit))
+		data += ORDER_DECK_SIZE;
 	if (TEST_FLAG(flags, _order_unit_predicted_bit))
 		data = order_turn(data, end, 1, 2);
 	data = order_turn(data, end, 2, 2);
@@ -186,7 +194,8 @@ static byte *order_unit_state(
 		data = order_turn(data, end, 4, 2);
 	if (TEST_FLAG(parts, _order_part_powerups_bit))
 		data = order_turn(data, end, NUMBER_OF_PLAYER_POWERUPS, 2);
-	return data + (TEST_FLAG(parts, _order_part_camouflage_bit) ? 2 : 0);
+	return data + (TEST_FLAG(parts, _order_part_camouflage_bit) ? 2 : 0) +
+		(TEST_FLAG(parts, _order_part_scripted_pose_bit) ? ORDER_SCRIPTED_POSE_SIZE : 0);
 }
 
 /* a player's input as the host ran it (distributed_relayed_action_write) */
@@ -294,6 +303,11 @@ static void order_entries(
 	}
 }
 
+/* (the header's two numbers are the last of it) */
+typedef char net_order_header_assert[
+	offsetof(struct distributed_message_header, checkpoint_epoch) == offsetof(struct distributed_message_header, game_time) + 4 &&
+		sizeof(struct distributed_message_header) == offsetof(struct distributed_message_header, checkpoint_epoch) + 4 ? 1 : -1];
+
 /* ---------- public code */
 
 void net_order_message(
@@ -307,7 +321,7 @@ void net_order_message(
 
 	if (size < (long)sizeof(*header))
 		return;
-	order_turn((byte *)&header->game_time, end, 1, sizeof(header->game_time));
+	order_turn((byte *)&header->game_time, end, 2, sizeof(header->game_time));
 	if (header->type != _distributed_message_batch)
 	{
 		order_entries(header->type, header->count, data, end);
@@ -327,7 +341,7 @@ void net_order_message(
 		data += sizeof(length);
 		if (length > end - data || length < sizeof(*header) - sizeof(message_header))
 			break;
-		order_turn(data + 2, end, 1, sizeof(header->game_time));
+		order_turn(data + 2, end, 2, sizeof(header->game_time));
 		order_entries(data[0], data[1], data + sizeof(*header) - sizeof(message_header), data + length);
 		data += length;
 	}

@@ -1172,7 +1172,8 @@ void network_test_update(
 		network_test_run_cues();
 	if (game_in_progress() && !main_menu_loaded && game_time_get() - network_test.logged_time >= TICKS_PER_SECOND)
 	{
-		network_test.logged_time = game_time_get();
+		/* (on whole seconds of the game: two machines' logs have the same ticks) */
+		network_test.logged_time = game_time_get() - game_time_get() % TICKS_PER_SECOND;
 		network_test_log_players();
 		if (network_test.shoot_interval > 0.0f &&
 			game_time_get() % MAX(1, (long)(network_test.shoot_interval * TICKS_PER_SECOND)) < TICKS_PER_SECOND)

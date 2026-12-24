@@ -277,6 +277,19 @@ enum
 	_distributed_unit_part_camouflage_bit,
 	/* (dead) who killed it, when anyone */
 	_distributed_unit_part_killer_bit,
+	/* (alive) where the host's scripts have it face, aim and look: newer
+	builds send it, and this one reads past it */
+	_distributed_unit_part_scripted_pose_bit,
+	/* (alive, placed) where on a vehicle it stands: the same */
+	_distributed_unit_part_deck_bit,
+};
+
+enum
+{
+	/* those two parts' bytes: five vectors; a vehicle, its node, a place, a
+	velocity, ticks, flags and a height */
+	DISTRIBUTED_SCRIPTED_POSE_SIZE = 5 * 6,
+	DISTRIBUTED_DECK_SIZE = 4 + 2 + 12 + 6 + 1 + 1 + 2,
 };
 
 /* world units: how far apart the host's run of a client's player and the
@@ -506,6 +519,13 @@ struct distributed_packer
 /* ---------- globals */
 
 static long distributed_last_sent_time = NONE;
+
+/* the world's number (distributed_message_header's checkpoint_epoch): the
+host's, one more each game; a client's, as the host told it (0: not yet), and
+whether it has had the objects of that world */
+static unsigned long distributed_checkpoint_epoch;
+static unsigned long distributed_host_epoch;
+static boolean distributed_checkpoint_synchronized;
 
 /* the tick's steps, timed in the profiling build */
 PROFILE_SECTION(distributed_tick_apply_predictions_section, "network_distributed_tick.apply_predictions")
@@ -1012,6 +1032,7 @@ static void distributed_batch_flush(
 	header->type = _distributed_message_batch;
 	header->count = 0;
 	header->game_time = game_time_get();
+	header->checkpoint_epoch = distributed_checkpoint_epoch;
 	header->header = 0;
 	build_message_header(&header->header, batch->size, 2, 0);
 	if (sender == HOST_SENDER)
@@ -1121,7 +1142,7 @@ static void distributed_batches_flush(
 		distributed_batch_flush((short)((first + step) % MAXIMUM_SENDERS));
 }
 
-static void distributed_fill_header(
+static boolean distributed_fill_header(
 	void *message,
 	byte type,
 	short count,
@@ -1129,12 +1150,21 @@ static void distributed_fill_header(
 {
 	struct distributed_message_header *header = (struct distributed_message_header *)message;
 
+	/* (a client whose objects are not yet the host's has nothing to say of
+	its world but that it is ready for them) */
+	if (game_in_progress() && game_connection() == _game_connection_network_client &&
+		!distributed_checkpoint_synchronized && type != _distributed_message_client_ready)
+	{
+		return FALSE;
+	}
 	header->type = type;
 	header->count = (byte)count;
 	header->game_time = game_time_get();
+	header->checkpoint_epoch = distributed_checkpoint_epoch;
 	header->header = 0;
 	build_message_header(&header->header, size, 2, 0);
 	distributed_statistics.sent++;
+	return TRUE;
 }
 
 /* the size of each of a message's entries, when they are alike, else 0 */
@@ -1156,7 +1186,8 @@ void distributed_send(
 	word size,
 	short destination)
 {
-	distributed_fill_header(message, type, count, size);
+	if (!distributed_fill_header(message, type, count, size))
+		return;
 	switch (destination)
 	{
 	case _distributed_to_clients:
@@ -1186,7 +1217,8 @@ void distributed_send_to_machine(
 {
 	if (machine_index < 0 || machine_index >= HALO_PORT_MAXIMUM_NETWORK_MACHINES)
 		return;
-	distributed_fill_header(message, type, count, size);
+	if (!distributed_fill_header(message, type, count, size))
+		return;
 	distributed_batch_add((short)machine_index, message, size, distributed_entry_size(count, size));
 }
 
@@ -1197,8 +1229,28 @@ void distributed_send_to_machine_reliably(
 	short count,
 	word size)
 {
-	distributed_fill_header(message, type, count, size);
+	if (!distributed_fill_header(message, type, count, size))
+		return;
 	network_distributed_server_send_to_machine_reliably(machine_index, message, size);
+}
+
+void distributed_checkpoint_to_machine(
+	long machine_index)
+{
+	struct distributed_message_header message;
+
+	if (game_connection() != _game_connection_network_server || machine_index < 0 ||
+		machine_index >= HALO_PORT_MAXIMUM_NETWORK_MACHINES)
+	{
+		return;
+	}
+	distributed_send_to_machine_reliably(machine_index, &message, _distributed_message_checkpoint, 0, sizeof(message));
+}
+
+boolean distributed_checkpoint_ready(
+	void)
+{
+	return distributed_checkpoint_synchronized;
 }
 
 /* a packer's messages of the type, to the machine (or the host), each
@@ -1228,8 +1280,8 @@ static void distributed_packer_flush(
 
 	if (!packer->count)
 		return;
-	distributed_fill_header(&packer->message, packer->type, packer->count, size);
-	distributed_batch_add(packer->sender, &packer->message, size, 0);
+	if (distributed_fill_header(&packer->message, packer->type, packer->count, size))
+		distributed_batch_add(packer->sender, &packer->message, size, 0);
 	packer->count = 0;
 	packer->size = packer->prefix_size;
 }
@@ -1884,6 +1936,13 @@ static word distributed_unit_state_read(
 		{
 			return 0;
 		}
+		/* (a deck part, or a pose, that is not whole: the rest cannot be read) */
+		if (TEST_FLAG(parts, _distributed_unit_part_deck_bit))
+		{
+			if (!TEST_FLAG(state->flags, _distributed_unit_placed_bit) || end - cursor < DISTRIBUTED_DECK_SIZE)
+				return 0;
+			cursor += DISTRIBUTED_DECK_SIZE;
+		}
 		if (TEST_FLAG(state->flags, _distributed_unit_predicted_bit) &&
 			!distributed_take(&cursor, end, &state->predicted_time, sizeof(state->predicted_time)))
 		{
@@ -1912,6 +1971,12 @@ static word distributed_unit_state_read(
 				!distributed_take(&cursor, end, &state->active_camouflage, sizeof(state->active_camouflage))))
 		{
 			return 0;
+		}
+		if (TEST_FLAG(parts, _distributed_unit_part_scripted_pose_bit))
+		{
+			if (end - cursor < DISTRIBUTED_SCRIPTED_POSE_SIZE)
+				return 0;
+			cursor += DISTRIBUTED_SCRIPTED_POSE_SIZE;
 		}
 	}
 	else if (TEST_FLAG(parts, _distributed_unit_part_killer_bit) &&
@@ -3742,6 +3807,18 @@ void network_distributed_new_game(
 	short type;
 	short player_index;
 
+	/* (another world: the host's next number, a client's not known yet) */
+	if (game_connection() == _game_connection_network_server)
+	{
+		if (++distributed_host_epoch == 0)
+			++distributed_host_epoch;
+		distributed_checkpoint_epoch = distributed_host_epoch;
+	}
+	else
+	{
+		distributed_checkpoint_epoch = 0;
+	}
+	distributed_checkpoint_synchronized = FALSE;
 	distributed_last_sent_time = NONE;
 	csmemset(distributed_deaths, 0, sizeof(distributed_deaths));
 	csmemset(distributed_seat_disagreements, 0, sizeof(distributed_seat_disagreements));
@@ -4708,6 +4785,57 @@ not overtaken by the newer damage sent with the ticks since
 (distributed_message_stale) */
 static boolean distributed_handling_batch;
 
+/* whether a message is of the world this machine is in. A client is told the
+world's number over its stream, then the objects in it, then that those are
+all: until then only they are taken (a kill sent since may come before the
+object it kills) */
+static boolean distributed_message_epoch_valid(
+	long machine_index,
+	struct distributed_message_header const *header,
+	word size)
+{
+	boolean from_stream = !distributed_handling_batch && (machine_index != NONE ?
+		distributed_handling_stream_message : !network_connection_last_read_was_unreliable());
+
+	if (header->type == _distributed_message_checkpoint)
+	{
+		if (machine_index != NONE || game_connection() != _game_connection_network_client || !from_stream ||
+			size != sizeof(*header) || header->checkpoint_epoch == 0 ||
+			(distributed_checkpoint_epoch != 0 &&
+				(long)(header->checkpoint_epoch - distributed_checkpoint_epoch) <= 0))
+		{
+			return FALSE;
+		}
+		distributed_checkpoint_epoch = header->checkpoint_epoch;
+		distributed_checkpoint_synchronized = FALSE;
+		/* (what it told of itself before had no world, and was not taken) */
+		distributed_identity_sent = FALSE;
+		distributed_build_sent = FALSE;
+		return FALSE;
+	}
+	/* (a client that has just loaded has not been told it) */
+	if (header->type == _distributed_message_client_ready)
+	{
+		return game_connection() == _game_connection_network_server && machine_index >= 0 &&
+			machine_index < HALO_PORT_MAXIMUM_NETWORK_MACHINES && from_stream;
+	}
+	if (distributed_checkpoint_epoch == 0 || header->checkpoint_epoch != distributed_checkpoint_epoch)
+		return FALSE;
+	if (game_connection() == _game_connection_network_client && !distributed_checkpoint_synchronized)
+	{
+		if (header->type == _distributed_message_objects_synchronized)
+		{
+			if (!from_stream)
+				return FALSE;
+			distributed_checkpoint_synchronized = TRUE;
+			return TRUE;
+		}
+		return from_stream && (header->type == _distributed_message_object_changes ||
+			header->type == _distributed_message_inventories);
+	}
+	return TRUE;
+}
+
 /* a message of the distributed kind; machine_index is the sender's on the
 host, NONE on a client */
 void network_distributed_handle_message(
@@ -4786,6 +4914,8 @@ void network_distributed_handle_message(
 		}
 		return;
 	}
+	if (!distributed_message_epoch_valid(machine_index, &header, size))
+		return;
 	/* (entries of a size of their own: their least here, and each read no
 	further than the message's end) */
 	switch (header.type)
