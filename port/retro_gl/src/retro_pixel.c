@@ -940,10 +940,24 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 {
 	unsigned long registers = shader_registers();
 	struct judgement *judged;
-	int stage, unit = 0, pass, scaled_unit = -1, kept = 0, place;
+	int stage, unit = 0, pass, scaled_unit = -1, kept = 0, place, targets = 0, others = 0;
 	unsigned long scaled_stages = 0;
 
 	shader_log(registers);
+	/* (what is only drawn from what the game drew into textures, such as the
+	sun's rays, is not there) */
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		if (registers & (1UL << (_register_t0 + stage)) && retro_device_texture(stage))
+		{
+			if (retro_device_is_render_target(retro_device_texture(stage)->Data))
+				targets++;
+			else
+				others++;
+		}
+	}
+	if (targets && !others)
+		return FALSE;
 	memset(setup, 0, sizeof(*setup));
 	setup->unit_stage[0] = setup->unit_stage[1] = setup->unit_stage[2] = setup->unit_stage[3] = -1;
 	judged = judgement_find(first_vertex, registers);

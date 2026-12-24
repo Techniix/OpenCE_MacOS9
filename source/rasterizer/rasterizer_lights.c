@@ -103,6 +103,7 @@ symbols in this file:
 #include "rasterizer/xbox/rasterizer_xbox.h"
 #include "main/main.h"
 #include "view_fov.h" /* port: port/linux/game/view_fov.c */
+#include "physics/collisions.h" /* port: lens_flare_ray_visible */
 
 /* ---------- constants */
 
@@ -844,6 +845,39 @@ void rasterizer_lens_flare_submit_for_cluster(
 	return;
 }
 
+/* port: set by a renderer whose card counts no pixels (port/retro_gl): what a
+flare's occlusion test would count is then all or nothing, by a ray from the
+camera to it through the level, its scenery, vehicles and machines */
+boolean lens_flares_occluded_by_ray = FALSE;
+
+static boolean lens_flare_ray_visible(
+	real_point3d const *point,
+	real radius)
+{
+	struct collision_result collision;
+	real_vector3d vector;
+	real distance;
+
+	vector_from_points3d(&global_window_parameters.camera.position, point, &vector);
+	distance = magnitude3d(&vector);
+	if (distance <= 2.0f * radius)
+		return TRUE;
+	/* (up to where the test's square is, not what the flare sits on) */
+	scale_vector3d(&vector, (distance - 2.0f * radius) / distance, &vector);
+
+	return !collision_test_vector(
+		FLAG(_collision_test_front_facing_surfaces_bit) |
+			FLAG(_collision_test_ignore_invisible_surfaces_bit) |
+			FLAG(_collision_test_ignore_breakable_surfaces_bit) |
+			FLAG(_collision_test_structure_bit) |
+			FLAG(_collision_test_objects_bit) |
+			_collision_test_objects_sight_blocking_flags,
+		&global_window_parameters.camera.position,
+		&vector,
+		NONE,
+		&collision);
+}
+
 void rasterizer_lens_flares_submit_occlusion_tests(
 	void)
 {
@@ -911,6 +945,13 @@ void rasterizer_lens_flares_submit_occlusion_tests(
 						&occlusion_point,
 						occlusion_radius,
 						lens_flare_index);
+				/* port: (lens_flare_ray_visible) */
+				if (lens_flares_occluded_by_ray && !first_person &&
+					lens_flare_parameters->internal__occlusion_pixels > 0 &&
+					!lens_flare_ray_visible(&occlusion_point, occlusion_radius))
+				{
+					lens_flare_parameters->internal__occlusion_pixels = 0;
+				}
 
 				if (first_person)
 					viewmodel_projection_end();

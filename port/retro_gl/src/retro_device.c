@@ -559,6 +559,12 @@ HRESULT WINAPI Direct3D_CreateDevice(UINT adapter, D3DDEVTYPE device_type, void 
 			SDL_SetHint("RETRO_SDL_GL_FIXED_SIZE", size);
 			platform_log("Direct3D: the window is kept at %s (display.resolution_scaling)", size);
 		}
+		/* (these cards count no pixels: rasterizer_lights.c) */
+		{
+			extern unsigned char lens_flares_occluded_by_ray;
+
+			lens_flares_occluded_by_ray = TRUE;
+		}
 		if (!config_boolean("debug.null_renderer") && platform_video_initialize(SCREEN_WIDTH, SCREEN_HEIGHT))
 			gl_initialize();
 		else
