@@ -404,7 +404,7 @@ white for a texture multiplied in (or one no unit gives), black for one added */
 static float vertex_textures[4][4];
 
 /* the averages of the stages' textures, and what the judged stage's neighbours
-are taken for: those, but never so dark that they hide it */
+are taken for (neighbours_set) */
 static float averages[4][4], neighbours[4][4];
 
 /* what of the result a multiplied texture changes, a bit each */
@@ -728,6 +728,26 @@ static DWORD coarse(DWORD color)
 		(DWORD)steps[color >> 8 & 0xff] << 8 | steps[color & 0xff];
 }
 
+/* what the stages beside the judged one are taken for: white, or their
+averages, but never so dark that they hide it. What is never drawn as a
+texture is its average in both */
+static void neighbours_set(const struct judgement *key, BOOL white)
+{
+	int stage, index;
+
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		BOOL drawn = ((D3D__RenderState[D3DRS_PSTEXTUREMODES] >> (stage * 5)) & 0x1f) == _mode_project2d;
+
+		for (index = 0; index < 4; index++)
+		{
+			float average = (float)key->averages[stage][index] / 255.0f;
+
+			neighbours[stage][index] = !drawn ? average : white ? 1.0f : average < 0.25f ? 0.25f : average;
+		}
+	}
+}
+
 static struct judgement *judgement_find(const struct retro_vertex *vertex, unsigned long registers)
 {
 	enum { COUNT = 512 };
@@ -735,7 +755,8 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	const DWORD *state = D3D__RenderState;
 	struct judgement key, *found;
 	unsigned long hash;
-	int index, stage;
+	int index, stage, look;
+	BOOL kept = FALSE;
 
 	memset(&key, 0, sizeof(key));
 	key.shader = retro_pixel_hash();
@@ -783,34 +804,35 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	if (!memcmp(found, &key, offsetof(struct judgement, kinds)))
 		return found;
 	*found = key;
-	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
-	{
-		for (index = 0; index < 4; index++)
-			neighbours[stage][index] = ((state[D3DRS_PSTEXTUREMODES] >> (stage * 5)) & 0x1f) == _mode_project2d ? 1.0f :
-				(float)key.averages[stage][index] / 255.0f;
-	}
 	textures_white(found->textures);
-	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	for (look = 0; look < 2 && !kept; look++)
 	{
-		DWORD mode = (state[D3DRS_PSTEXTUREMODES] >> (stage * 5)) & 0x1f;
-		int parts = 0, component;
-
-		found->kinds[stage] = _stage_unused;
-		if (!(registers & (1UL << (_register_t0 + stage))) || mode != _mode_project2d)
-			continue;
-		found->kinds[stage] = (signed char)stage_kind(vertex, stage, &parts);
-		found->parts[stage] = (unsigned char)parts;
-		if (found->kinds[stage] == _stage_add && !retro_gl_capabilities.env_add)
-			found->kinds[stage] = _stage_unused;
-		/* (an added texture is black in the vertices' color, given by a unit
-		or, when none is left, left out) */
-		if (found->kinds[stage] == _stage_add || found->kinds[stage] == _stage_unused)
+		/* (white neighbours can hide every texture: a model that all shines
+		and glows is white whatever it has on it. Then their averages) */
+		neighbours_set(&key, look == 0);
+		for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 		{
-			for (component = 0; component < 4; component++)
-				found->textures[stage][component] = 0.0f;
+			DWORD mode = (state[D3DRS_PSTEXTUREMODES] >> (stage * 5)) & 0x1f;
+			int parts = 0, component;
+
+			found->kinds[stage] = _stage_unused;
+			if (!(registers & (1UL << (_register_t0 + stage))) || mode != _mode_project2d)
+				continue;
+			found->kinds[stage] = (signed char)stage_kind(vertex, stage, &parts);
+			found->parts[stage] = (unsigned char)parts;
+			kept |= found->kinds[stage] == _stage_modulate || found->kinds[stage] == _stage_add;
+			if (found->kinds[stage] == _stage_add && !retro_gl_capabilities.env_add)
+				found->kinds[stage] = _stage_unused;
+			/* (an added texture is black in the vertices' color, given by a unit
+			or, when none is left, left out) */
+			if (found->kinds[stage] == _stage_add || found->kinds[stage] == _stage_unused)
+			{
+				for (component = 0; component < 4; component++)
+					found->textures[stage][component] = 0.0f;
+			}
+			else if ((parts & _part_alpha_inverse) && retro_gl_capabilities.env_combine)
+				found->textures[stage][3] = 0.0f;
 		}
-		else if ((parts & _part_alpha_inverse) && retro_gl_capabilities.env_combine)
-			found->textures[stage][3] = 0.0f;
 	}
 	return found;
 }
