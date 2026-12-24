@@ -15,7 +15,10 @@ as white: what comes out is everything the shader does with the vertex
 colors, the constants and the fog, and becomes the vertex's color, which
 the texture units then multiply by the textures (in stage order, up to the
 card's units). A texture the result does not change with (its stage white
-or black gives the same color) is left off. That is exact for the many
+or black gives the same color) is left off. Where the card has the combine
+environment, a texture multiplies the color, the alpha or both, as the
+shader does, its alpha the right way round or the other, and what a shader
+doubles (a detail map's usual blend) is doubled. That is exact for the many
 shaders that are a texture times a color, a tint or a fade (the menus, the
 HUD, the text), and close for the others, which mix their textures in ways
 the units cannot; each new shader is logged once with what it reads.
@@ -387,14 +390,61 @@ enum
 {
 	_stage_unused,
 	_stage_modulate,
-	_stage_add
+	_stage_add,
+	/* a mask no unit can give: as if it were white */
+	_stage_masked
 };
 
 /* the textures' values in the per-vertex evaluation (retro_pixel_vertex_colors):
 white for a texture multiplied in (or one no unit gives), black for one added */
 static float vertex_textures[4][4];
 
-static int stage_kind(const struct retro_vertex *vertex, int stage)
+/* what of the result a multiplied texture changes, a bit each */
+enum
+{
+	_part_color = 1,
+	_part_alpha = 2,
+	/* the alpha falls as the texture's rises */
+	_part_alpha_inverse = 4,
+	/* the color is multiplied by the texture's alpha */
+	_part_color_by_alpha = 8,
+};
+
+/* how a texture the color changes with is in it: each of its channels in its
+own (its color), its alpha in all of them, or one channel in all of them (a
+mask, such as a model's multipurpose map: no unit can do that, and its color
+over the model's would be wrong) */
+static int color_part(const struct retro_vertex *vertex, int stage, const float *with)
+{
+	float diffuse[4], specular[4], textures[4][4], without[4];
+	int off, component;
+	BOOL changes = FALSE;
+
+	vertex_inputs(vertex, diffuse, specular);
+	for (off = 0; off < 3; off++)
+	{
+		textures_white(textures);
+		textures[stage][off] = 0.0f;
+		combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, without);
+		for (component = 0; component < 3; component++)
+		{
+			if (with[component] - without[component] < 0.004f && without[component] - with[component] < 0.004f)
+				continue;
+			if (component != off)
+				return 0;
+			changes = TRUE;
+		}
+	}
+	if (changes)
+		return _part_color;
+	textures_white(textures);
+	textures[stage][3] = 0.0f;
+	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, without);
+	return retro_gl_capabilities.env_combine && with[0] + with[1] + with[2] > without[0] + without[1] + without[2] ?
+		_part_color | _part_color_by_alpha : 0;
+}
+
+static int stage_kind(const struct retro_vertex *vertex, int stage, int *parts)
 {
 	float diffuse[4], specular[4], textures[4][4], with[4], without[4];
 	int other, component;
@@ -405,8 +455,16 @@ static int stage_kind(const struct retro_vertex *vertex, int stage)
 	for (component = 0; component < 4; component++)
 		textures[stage][component] = 0.0f;
 	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, without);
+	*parts = _part_color | _part_alpha;
 	if (color_difference(with, without) > 0.004f)
-		return _stage_modulate;
+	{
+		float alpha = with[3] - without[3];
+
+		with[3] = without[3];
+		*parts = (color_difference(with, without) > 0.004f ? color_part(vertex, stage, with) : 0) |
+			(alpha > 0.004f ? _part_alpha : alpha < -0.004f ? _part_alpha | _part_alpha_inverse : 0);
+		return *parts ? _stage_modulate : _stage_masked;
+	}
 	for (other = 0; other < 4; other++)
 		for (component = 0; component < 4; component++)
 			textures[other][component] = 0.0f;
@@ -486,6 +544,55 @@ static void unit_select(int unit)
 		RGL.rgl_glActiveTextureARB(RGL_TEXTURE0 + unit);
 }
 
+/* a unit's multiplication: of the parts the shader multiplies, by 1, 2 or 4 */
+static void unit_multiply(int unit, int parts, int scale)
+{
+	unit_select(unit);
+	if (!retro_gl_capabilities.env_combine || (parts == (_part_color | _part_alpha) && scale == 1))
+	{
+		RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_MODULATE);
+		return;
+	}
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_COMBINE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_RGB, parts & _part_color ? RGL_MODULATE : RGL_REPLACE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_RGB, parts & _part_color ? RGL_TEXTURE : RGL_PREVIOUS);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_RGB, parts & _part_color_by_alpha ? RGL_SRC_ALPHA : RGL_SRC_COLOR);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_RGB, RGL_PREVIOUS);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_RGB_SCALE, scale);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_ALPHA, parts & _part_alpha ? RGL_MODULATE : RGL_REPLACE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_ALPHA, parts & _part_alpha ? RGL_TEXTURE : RGL_PREVIOUS);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_ALPHA,
+		parts & _part_alpha_inverse ? RGL_ONE_MINUS_SRC_ALPHA : RGL_SRC_ALPHA);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
+}
+
+/* how much brighter the shader is with its textures at half than its white
+result times those halves, which is what the units draw: 1, 2 or 4 */
+static int shader_scale(const struct retro_vertex *vertex, unsigned long stages)
+{
+	float diffuse[4], specular[4], textures[4][4], white[4], half[4], share = 1.0f, most = 0.0f;
+	int stage, component;
+
+	vertex_inputs(vertex, diffuse, specular);
+	memcpy(textures, vertex_textures, sizeof(textures));
+	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, white);
+	for (stage = 0; stage < 4; stage++)
+	{
+		if (!(stages & (1UL << stage)))
+			continue;
+		for (component = 0; component < 4; component++)
+			textures[stage][component] = 0.5f;
+		share *= 0.5f;
+	}
+	combiners_run(diffuse, specular, vertex->fog, (const float (*)[4])textures, half);
+	for (component = 0; component < 3; component++)
+	{
+		if (white[component] > 0.02f && half[component] / (white[component] * share) > most)
+			most = half[component] / (white[component] * share);
+	}
+	return most > 3.0f ? 4 : most > 1.5f ? 2 : 1;
+}
+
 static void unit_texture(int unit, int stage, const struct retro_texture *texture, RGLint environment)
 {
 	const DWORD *state = D3D__TextureState[stage];
@@ -510,7 +617,9 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 	unsigned long registers = shader_registers();
 	DWORD modes = D3D__RenderState[D3DRS_PSTEXTUREMODES];
 	int kinds[D3DTSS_MAXSTAGES];
-	int stage, unit = 0, pass;
+	int parts[D3DTSS_MAXSTAGES] = { 0 };
+	int stage, unit = 0, pass, scaled_unit = -1;
+	unsigned long scaled_stages = 0;
 
 	shader_log(registers);
 	memset(setup, 0, sizeof(*setup));
@@ -523,7 +632,9 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 		kinds[stage] = _stage_unused;
 		if (!(registers & (1UL << (_register_t0 + stage))) || mode != _mode_project2d)
 			continue;
-		kinds[stage] = first_vertex ? stage_kind(first_vertex, stage) : _stage_modulate;
+		kinds[stage] = first_vertex ? stage_kind(first_vertex, stage, &parts[stage]) : _stage_modulate;
+		if (!first_vertex)
+			parts[stage] = _part_color | _part_alpha;
 		if (kinds[stage] == _stage_add && !retro_gl_capabilities.env_add)
 			kinds[stage] = _stage_unused;
 		/* (an added texture is black in the vertices' color, given by a unit
@@ -535,6 +646,8 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 			for (component = 0; component < 4; component++)
 				vertex_textures[stage][component] = 0.0f;
 		}
+		else if ((parts[stage] & _part_alpha_inverse) && retro_gl_capabilities.env_combine)
+			vertex_textures[stage][3] = 0.0f;
 	}
 	/* (the textures multiplied in first, into the vertices' color, then the
 	added ones: base * t0 + t1 + t2) */
@@ -547,15 +660,37 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 			if (kinds[stage] != pass)
 				continue;
 			if (!retro_texture_get(retro_device_texture(stage), retro_device_palette(stage), &texture))
+			{
+				/* (what the game drew into a texture is not there: not a
+				white square in its place) */
+				if (retro_device_texture(stage) && retro_device_is_render_target(retro_device_texture(stage)->Data))
+					return FALSE;
 				continue;
+			}
 			unit_texture(unit, stage, &texture, pass == _stage_add ? RGL_ADD : RGL_MODULATE);
 			setup->unit_stage[unit] = stage;
 			setup->texture_scale[unit][0] = texture.coordinate_scale[0];
 			setup->texture_scale[unit][1] = texture.coordinate_scale[1];
+			if (pass == _stage_modulate)
+			{
+				unit_multiply(unit, parts[stage], 1);
+				if (parts[stage] & _part_color)
+				{
+					scaled_stages |= 1UL << stage;
+					scaled_unit = unit;
+				}
+			}
 			unit++;
 		}
 	}
 	setup->units = unit;
+	if (scaled_unit >= 0 && first_vertex && retro_gl_capabilities.env_combine)
+	{
+		int scale = shader_scale(first_vertex, scaled_stages);
+
+		if (scale > 1)
+			unit_multiply(scaled_unit, parts[setup->unit_stage[scaled_unit]], scale);
+	}
 	/* (the units the draw leaves out, off) */
 	for (stage = unit; stage < retro_gl_capabilities.texture_units; stage++)
 	{

@@ -1048,6 +1048,12 @@ static void raster_state_apply(void)
 		RGL.rgl_glAlphaFunc(rs[D3DRS_ALPHAFUNC] ? (RGLenum)rs[D3DRS_ALPHAFUNC] : RGL_NEVER,
 			(float)(rs[D3DRS_ALPHAREF] & 0xff) / 255.0f);
 	}
+	else if (D3D__TextureState[0][D3DTSS_ALPHAKILL] == D3DTALPHAKILL_ENABLE && (rs[D3DRS_PSTEXTUREMODES] & 0x1f))
+	{
+		/* (texels of no alpha are not drawn) */
+		RGL.rgl_glEnable(RGL_ALPHA_TEST);
+		RGL.rgl_glAlphaFunc((RGLenum)D3DCMP_GREATER, 0.0f);
+	}
 	else
 	{
 		RGL.rgl_glDisable(RGL_ALPHA_TEST);
@@ -1262,7 +1268,8 @@ static void vertices_draw(D3DPRIMITIVETYPE type, unsigned long vertex_count, con
 	Uint64 started = SDL_GetTicksNS(), prepared;
 
 	raster_state_apply();
-	retro_pixel_prepare(&setup, vertex_count ? &vertices[0] : NULL);
+	if (!retro_pixel_prepare(&setup, vertex_count ? &vertices[0] : NULL))
+		return;
 	retro_pixel_vertex_colors(vertices, vertex_count);
 	prepared = SDL_GetTicksNS();
 	statistics.pixel_time += prepared - started;
