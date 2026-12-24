@@ -8,8 +8,8 @@ game runs, so that a Mac without the extension plays without pads.
 InputSprocket gives a pad's elements by name ("Button 3", "Rz Axis"), after
 their usages in the pad's own description, and does not say which button is
 which on the pad. Two orders cover most: that of Xbox pads, and the one
-that Sony's and most other makers' use. The order is told by the pad's name, its
-maker's or what it has; the game's own controller settings move the rest.
+that Sony's and most other makers' use. The order is told by the pad's name
+or what it has; the game's own controller settings move the rest.
 */
 
 #include <Multiverse.h>
@@ -34,9 +34,8 @@ typedef struct isp_element_opaque *isp_element;
 
 struct isp_definition
 {
-	Str63 name, maker;
-	NumVersion version;
-	OSType creator, kind, identifier;
+	Str63 name;
+	OSType kind, identifier;
 	UInt32 permanent, flags, permanent_more, reserved[2];
 };
 
@@ -95,8 +94,8 @@ struct SDL_Gamepad
 	/* as InputSprocket last gave them */
 	unsigned long buttons;
 	UInt32 axis[AXIS_COUNT];
-	/* a report has come: until then every element is 0 */
-	bool heard;
+	/* an axis is 0, its end, until it has moved: where it rests till then */
+	unsigned heard;
 	int direction;
 	bool pressed[SDL_GAMEPAD_BUTTON_COUNT];
 	Sint16 moved[SDL_GAMEPAD_AXIS_COUNT];
@@ -105,6 +104,38 @@ struct SDL_Gamepad
 static struct SDL_Gamepad pads[PAD_COUNT];
 static SDL_JoystickID last_identifier;
 static bool sprocket_tried, sprocket_ready;
+
+/* how many input devices the USB has (USB Manager, before Mac OS X's); 0 if it
+does not say */
+static int usb_pads(void)
+{
+	enum { NO_DEVICE = -1, HID_CLASS = 3, ANY = 0xFFFF, MOST = 64 };
+	static OSStatus (*next)(SInt32 *device, ConnectionID *connection, UInt16 class, UInt16 subclass, UInt16 protocol);
+	static bool tried;
+	SInt32 device = NO_DEVICE;
+	int count = 0;
+
+	if (!tried)
+	{
+		ConnectionID library;
+		SymClass symbol_class;
+		Str255 error_name;
+		Ptr address;
+
+		tried = true;
+		if (GetSharedLibrary((ConstStr63Param)"\pUSBManagerLib", 'pwpc', 1, &library, &address, error_name) == noErr &&
+			FindSymbol(library, (unsigned char *)"\pUSBGetNextDeviceByClass", &address, &symbol_class) == noErr)
+			next = (OSStatus (*)(SInt32 *, ConnectionID *, UInt16, UInt16, UInt16))address;
+	}
+	if (next)
+	{
+		ConnectionID connection = 0;
+
+		while (count < MOST && next(&device, &connection, HID_CLASS, ANY, ANY) == noErr)
+			count++;
+	}
+	return count;
+}
 
 static void text_of(const unsigned char *string, char *text)
 {
@@ -207,7 +238,6 @@ static void pad_open(struct SDL_Gamepad *pad, isp_device device, const struct is
 {
 	static const char *const xbox_words[] = { "xbox", "x-box", "360", "xinput", "encore", NULL };
 	isp_element elements[ELEMENT_COUNT];
-	char maker[64];
 	isp_list list;
 	UInt32 count = 0;
 	int index, buttons = 0, axes = 0;
@@ -216,7 +246,6 @@ static void pad_open(struct SDL_Gamepad *pad, isp_device device, const struct is
 	memset(pad, 0, sizeof(*pad));
 	pad->device = device;
 	text_of(definition->name, pad->name);
-	text_of(definition->maker, maker);
 	if (p_ISpDevice_GetElementList(device, &list) != noErr ||
 		p_ISpElementList_Extract(list, ELEMENT_COUNT, &count, elements) != noErr)
 		count = 0;
@@ -258,11 +287,11 @@ static void pad_open(struct SDL_Gamepad *pad, isp_device device, const struct is
 	}
 	pad->button_count = buttons;
 	/* (sixteen buttons, a hat and six axes is what EncoreOS gives every pad) */
-	pad->xbox_order = name_has(pad->name, xbox_words) || name_has(maker, xbox_words) ||
+	pad->xbox_order = name_has(pad->name, xbox_words) ||
 		(buttons == 16 && pad->axes == (1u << AXIS_COUNT) - 1);
 	pad->identifier = ++last_identifier;
 	p_ISpDevices_Activate(1, &pad->device);
-	platform_log("gamepads: \"%s\" of \"%s\": %d buttons, axes %02x, %s order", pad->name, maker, buttons, pad->axes,
+	platform_log("gamepads: \"%s\": %d buttons, axes %02x, %s order", pad->name, buttons, pad->axes,
 		pad->xbox_order ? "an Xbox pad's" : "the usual");
 }
 
@@ -281,13 +310,30 @@ static void pad_event(SDL_EventType type, SDL_JoystickID identifier)
 static void pads_look(void)
 {
 	isp_device devices[32];
+	static UInt32 counted = (UInt32)-1;
 	UInt32 count = 0, at;
+	OSStatus error = p_ISpDevices_Extract(32, &count, devices);
 	int index;
 
-	if (p_ISpDevices_Extract(32, &count, devices) != noErr)
-		return;
+	if (error != noErr)
+		count = 0;
 	if (count > 32)
 		count = 32;
+	if (count != counted)
+	{
+		platform_log("gamepads: InputSprocket lists %lu devices (error %ld)", (unsigned long)count, (long)error);
+		counted = count;
+		for (at = 0; at < count; at++)
+		{
+			struct isp_definition definition;
+			char name[64];
+
+			memset(&definition, 0, sizeof(definition));
+			error = p_ISpDevice_GetDefinition(devices[at], sizeof(definition), &definition);
+			text_of(definition.name, name);
+			platform_log("gamepads:   \"%s\", %.4s (error %ld)", name, (const char *)&definition.kind, (long)error);
+		}
+	}
 	for (index = 0; index < PAD_COUNT; index++)
 	{
 		if (!pads[index].identifier)
@@ -352,7 +398,7 @@ static Sint16 pad_stick(const struct SDL_Gamepad *pad, int axis)
 {
 	long value = (long)(pad->axis[axis] >> 16) - 0x8000;
 
-	if (!pad->heard || !(pad->axes >> axis & 1))
+	if (!(pad->heard >> axis & 1))
 		return 0;
 	/* (InputSprocket turns the vertical ones over) */
 	if (axis == _axis_y || axis == _axis_ry)
@@ -363,7 +409,7 @@ static Sint16 pad_stick(const struct SDL_Gamepad *pad, int axis)
 /* one that rests at its end */
 static Sint16 pad_trigger(const struct SDL_Gamepad *pad, int axis, int button)
 {
-	if (pad->heard && axis >= 0 && pad->axes >> axis & 1)
+	if (axis >= 0 && pad->heard >> axis & 1)
 	{
 		unsigned long value = pad->axis[axis] >> 17;
 
@@ -413,13 +459,15 @@ static void pad_read(struct SDL_Gamepad *pad)
 
 		if (p_ISpElement_GetSimpleState(pad->elements[index].element, &state) != noErr)
 			continue;
-		pad->heard |= state != 0;
 		if (pad->elements[index].kind == 'dpad')
 			pad->direction = state <= 8 ? (int)state : 0;
 		else if (pad->elements[index].kind == 'butn')
 			pad->buttons |= state && number >= 0 && number < 32 ? 1ul << number : 0;
 		else if (number >= 0)
+		{
 			pad->axis[number] = state;
+			pad->heard |= state ? 1u << number : 0;
+		}
 	}
 	for (index = 0; index < SDL_GAMEPAD_BUTTON_COUNT; index++)
 	{
@@ -458,8 +506,9 @@ static void pad_read(struct SDL_Gamepad *pad)
 void macos9_pads_pump(void)
 {
 	static Uint64 looked;
+	static int usb_before = -1;
 	Uint64 now = SDL_GetTicks();
-	int index;
+	int index, usb;
 
 	if (!sprocket_start())
 		return;
@@ -469,6 +518,19 @@ void macos9_pads_pump(void)
 	{
 		looked = now ? now : 1;
 		pads_look();
+		/* (InputSprocket lists what was there when it started: a pad
+		plugged in since needs another start, a third of a second. Not
+		once one is played with, and only when the USB has something new) */
+		usb = usb_pads();
+		if (usb_before >= 0 && usb > usb_before && !pads[0].identifier && !pads[1].identifier && !pads[2].identifier &&
+			!pads[3].identifier)
+		{
+			platform_log("gamepads: the USB has %d input devices, %d before: InputSprocket starts again", usb,
+				usb_before);
+			p_ISpShutdown();
+			sprocket_ready = p_ISpStartup() == noErr;
+		}
+		usb_before = usb;
 	}
 	for (index = 0; index < PAD_COUNT; index++)
 		if (pads[index].identifier)

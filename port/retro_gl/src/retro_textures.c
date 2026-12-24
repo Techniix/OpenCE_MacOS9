@@ -605,7 +605,7 @@ static void upload_level(RGLint level, RGLint internal, const unsigned char *rgb
 	unsigned long height)
 {
 	unsigned short *packed = retro_gl_capabilities.packed_texels ? malloc(width * height * 2) : NULL;
-	unsigned long index, count = width * height;
+	unsigned long index;
 
 	if (!packed)
 	{
@@ -614,19 +614,40 @@ static void upload_level(RGLint level, RGLint internal, const unsigned char *rgb
 			RGL_UNSIGNED_BYTE, rgba);
 		return;
 	}
-	if (internal == RGL_RGBA4)
+	/* (dithered: a smoke's brown to the nearest of sixteen steps is green) */
 	{
-		for (index = 0; index < count; index++, rgba += 4)
-			packed[index] = (unsigned short)((rgba[3] >> 4) << 12 | (rgba[0] >> 4) << 8 | (rgba[1] >> 4) << 4 | rgba[2] >> 4);
-	}
-	else
-	{
-		unsigned short opaque = internal == RGL_RGB5 ? 0x8000 : 0;
+		static const unsigned char order[16] = { 0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5 };
+		static unsigned char four[16][256], five[16][256];
+		unsigned long x, y;
 
-		for (index = 0; index < count; index++, rgba += 4)
-			packed[index] = (unsigned short)(opaque | (rgba[3] >> 7) << 15 | (rgba[0] >> 3) << 10 | (rgba[1] >> 3) << 5 |
-				rgba[2] >> 3);
-		internal = RGL_RGB5_A1;
+		if (!four[0][255])
+		{
+			for (y = 0; y < 16; y++)
+			{
+				for (x = 0; x < 256; x++)
+				{
+					four[y][x] = (unsigned char)((x * 15 + order[y] * 16 + 7) / 255);
+					five[y][x] = (unsigned char)((x * 31 + order[y] * 16 + 7) / 255);
+				}
+			}
+		}
+		for (y = 0, index = 0; y < height; y++)
+		{
+			for (x = 0; x < width; x++, index++, rgba += 4)
+			{
+				int place = (int)((y & 3) << 2 | (x & 3));
+				const unsigned char *steps = internal == RGL_RGBA4 ? four[place] : five[place];
+
+				if (internal == RGL_RGBA4)
+					packed[index] = (unsigned short)(steps[rgba[3]] << 12 | steps[rgba[0]] << 8 | steps[rgba[1]] << 4 |
+						steps[rgba[2]]);
+				else
+					packed[index] = (unsigned short)((internal == RGL_RGB5 ? 1 : rgba[3] >> 7) << 15 |
+						steps[rgba[0]] << 10 | steps[rgba[1]] << 5 | steps[rgba[2]]);
+			}
+		}
+		if (internal != RGL_RGBA4)
+			internal = RGL_RGB5_A1;
 	}
 	RGL.rgl_glPixelStorei(RGL_UNPACK_ALIGNMENT, 2);
 	RGL.rgl_glTexImage2D(RGL_TEXTURE_2D, level, internal, (RGLsizei)width, (RGLsizei)height, 0, RGL_BGRA,

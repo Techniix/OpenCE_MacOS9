@@ -1339,8 +1339,19 @@ static void mouse_down(const EventRecord *record)
 
 void SDL_PumpEvents(void)
 {
+	static bool focus_told;
 	EventRecord record;
 
+	/* (a program that opens in front hears nothing of it: the game takes a
+	gamepad's buttons only in a window that has the focus) */
+	if (the_window && in_front && !focus_told)
+	{
+		SDL_Event event;
+
+		focus_told = true;
+		memset(&event, 0, sizeof(event));
+		event_push(SDL_EVENT_WINDOW_FOCUS_GAINED, &event);
+	}
 	/* (behind another program, the time is mostly that program's) */
 	while (WaitNextEvent(everyEvent, &record, in_front ? 0 : 1, NULL))
 	{

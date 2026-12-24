@@ -271,7 +271,7 @@ static unsigned long texel_bytes(RGLenum format)
 static void glTexImage2D_(RGLenum target, RGLint level, RGLint internal, RGLsizei width, RGLsizei height, RGLint border,
 	RGLenum format, RGLenum type, const RGLvoid *pixels)
 {
-	unsigned long size = pixels ? (unsigned long)width * height * texel_bytes(format) : 0;
+	unsigned long size = pixels ? (unsigned long)width * height * (type == RGL_UNSIGNED_BYTE ? texel_bytes(format) : 2) : 0;
 
 	(void)border;
 	put(_glTexImage2D);
@@ -289,7 +289,7 @@ static void glTexImage2D_(RGLenum target, RGLint level, RGLint internal, RGLsize
 static void glTexSubImage2D_(RGLenum target, RGLint level, RGLint x, RGLint y, RGLsizei width, RGLsizei height,
 	RGLenum format, RGLenum type, const RGLvoid *pixels)
 {
-	unsigned long size = (unsigned long)width * height * texel_bytes(format);
+	unsigned long size = (unsigned long)width * height * (type == RGL_UNSIGNED_BYTE ? texel_bytes(format) : 2);
 
 	put(_glTexSubImage2D);
 	put(target);
@@ -344,7 +344,8 @@ static const RGLubyte *glGetString_(RGLenum name)
 {
 	return (const RGLubyte *)(name == RGL_VERSION ? "1.2.4" : name == RGL_VENDOR ? "OpenCE" :
 		name == RGL_RENDERER ? "recorder" : "GL_ARB_multitexture GL_EXT_texture_env_combine GL_ARB_texture_env_combine "
-		"GL_EXT_texture_env_add GL_ARB_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_stencil_wrap");
+		"GL_EXT_texture_env_add GL_ARB_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_stencil_wrap "
+		"GL_EXT_bgra GL_APPLE_packed_pixel");
 }
 
 /* ---------- frames */
