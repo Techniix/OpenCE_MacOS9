@@ -151,6 +151,7 @@ P8 one); FALSE where there is none to be had (a cube or volume texture,
 a render target, out of memory): the stage is then left out */
 int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, struct retro_texture *result);
 void retro_textures_begin_frame(unsigned long frame);
+void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result);
 /* a texture was deleted: its name may be given again (retro_pixel.c) */
 void retro_pixel_texture_gone(RGLuint name);
 /* whether a texture's texels are a render target's (the device knows) */
@@ -190,6 +191,8 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 /* the textures' values in that, after retro_pixel_prepare: a bit for each
 stage's each component, 1 or 0 */
 unsigned long retro_pixel_textures(void);
+/* their values, 4 to a stage */
+const float *retro_pixel_texture_values(void);
 void retro_pixel_vertex_colors(struct retro_vertex *vertices, unsigned long count);
 
 float retro_dword_to_float(DWORD value);

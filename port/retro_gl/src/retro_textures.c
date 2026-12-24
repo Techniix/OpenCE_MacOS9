@@ -960,6 +960,70 @@ static void budget_check(unsigned long frame)
 	over = under = 0;
 }
 
+/* the average color of a texture that is not drawn as one (a cube map's first
+side, for what it reflects): its smallest level's texels */
+void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result)
+{
+	enum { COUNT = 512 };
+	static struct
+	{
+		DWORD data, format;
+		unsigned long generation;
+		float color[4];
+	} kept[COUNT], *slot;
+	struct xgpu_texture_description description;
+	const D3DCOLOR *colors = palette && palette->Data ? PLATFORM_PHYSICAL_TO_VIRTUAL(palette->Data) : NULL;
+	unsigned long address, offset, level, index, count, sum[4] = { 0, 0, 0, 0 };
+	unsigned long *texels;
+	unsigned char kind;
+	int component;
+
+	if (!texture || !texture->Data || retro_device_is_render_target(texture->Data))
+		return;
+	slot = &kept[(texture->Data >> 7) * 2654435761UL >> 23 & (COUNT - 1)];
+	address = (unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data);
+	if (slot->data != texture->Data || slot->format != texture->Format ||
+		memory_watch_generation(address, 64) > slot->generation)
+	{
+		BOOL decoded = TRUE;
+
+		xgpu_texture_describe(texture->Format, texture->Size, &description);
+		kind = format_information(description.format).kind;
+		level = description.levels ? description.levels - 1 : 0;
+		offset = xgpu_texture_level_offset(&description, level);
+		description.width = level_dimension(description.width, level);
+		description.height = level_dimension(description.height, level);
+		description.depth = 1;
+		description.levels = 1;
+		count = description.width * description.height;
+		slot->data = texture->Data;
+		slot->format = texture->Format;
+		slot->generation = memory_watch_generation(address, 64);
+		for (component = 0; component < 4; component++)
+			slot->color[component] = 1.0f;
+		texels = count && count <= 256 * 256 ? malloc(count * sizeof(*texels)) : NULL;
+		if (texels)
+		{
+			if (kind_compressed(kind))
+				dxt_decode_level(kind, (const unsigned char *)address + offset, description.width,
+					description.height, texels);
+			else
+				decoded = decode_level(&description, (const unsigned char *)address + offset, colors, texels);
+			for (index = 0; index < count && decoded; index++)
+			{
+				sum[0] += texels[index] >> 16 & 0xff;
+				sum[1] += texels[index] >> 8 & 0xff;
+				sum[2] += texels[index] & 0xff;
+				sum[3] += texels[index] >> 24;
+			}
+			for (component = 0; component < 4 && decoded; component++)
+				slot->color[component] = (float)sum[component] / (float)count / 255.0f;
+			free(texels);
+		}
+	}
+	memcpy(result, slot->color, sizeof(slot->color));
+}
+
 void retro_textures_begin_frame(unsigned long frame)
 {
 	static unsigned long logged_at;

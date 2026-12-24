@@ -86,7 +86,9 @@ enum
 	_shader_constant_final0 = 16,
 	_shader_constant_final1 = 17,
 	_shader_constant_fog = 18,
-	SHADER_CONSTANT_COUNT = 19,
+	/* the textures that no unit draws */
+	_shader_constant_texture0 = 19,
+	SHADER_CONSTANT_COUNT = 23,
 };
 
 /* where a result goes in struct retro_vertex */
@@ -114,7 +116,8 @@ struct pipeline_key
 	const struct retro_vertex_program *program;
 	unsigned long program_id;
 	unsigned long shader;
-	/* the textures' values in the combiners, a bit each (0 or 1), and the
+	/* the textures' values in the combiners, a bit each (0 or 1, or 16 bits
+	on, another, which each draw gives), and the
 	stages whose coordinates are wanted */
 	unsigned long textures;
 	unsigned long stages;
@@ -785,7 +788,9 @@ static void combiners_build(const int *diffuse, const int *specular, int fog, un
 	memcpy(registers[_v1], specular, sizeof(registers[0]));
 	for (index = 0; index < 4; index++)
 		for (component = 0; component < 4; component++)
-			registers[_t0 + index][component] = literal((textures >> (index * 4 + component)) & 1 ? 1.0f : 0.0f);
+			registers[_t0 + index][component] = textures >> (16 + index * 4 + component) & 1 ?
+				leaf(_op_shader_constant, (_shader_constant_texture0 + index) * 4 + component, 0.0f, 1.0f) :
+				literal(textures >> (index * 4 + component) & 1 ? 1.0f : 0.0f);
 	registers[_r0][3] = registers[_t0][3];
 	if (count > 8)
 		count = 8;
@@ -1128,6 +1133,7 @@ static void shader_constants_read(void)
 	retro_color_to_floats(state[D3DRS_PSFINALCOMBINERCONSTANT0], shader_constants + _shader_constant_final0 * 4);
 	retro_color_to_floats(state[D3DRS_PSFINALCOMBINERCONSTANT1], shader_constants + _shader_constant_final1 * 4);
 	retro_color_to_floats(state[D3DRS_FOGCOLOR], shader_constants + _shader_constant_fog * 4);
+	memcpy(shader_constants + _shader_constant_texture0 * 4, retro_pixel_texture_values(), 16 * sizeof(float));
 }
 
 static float input_value(int type, const unsigned char *source, int component)
@@ -2034,7 +2040,8 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 	hash = mixed(hash, (unsigned long)program >> 4);
 	hash = mixed(hash, key.program_id);
 	hash = mixed(hash, key.shader);
-	hash = mixed(hash, key.textures << 5 | key.stages << 1 | key.listed);
+	hash = mixed(hash, key.textures);
+	hash = mixed(hash, key.stages << 1 | key.listed);
 	hash = mixed(hash, key.elements ^ key.strides ^ key.layout);
 	bucket = &buckets[hash % PIPELINE_BUCKETS];
 	for (pipeline = *bucket; pipeline; pipeline = pipeline->next)
