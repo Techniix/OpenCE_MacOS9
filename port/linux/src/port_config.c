@@ -147,6 +147,12 @@ static const struct config_setting config_settings[] =
 		"With the renderer for old cards (Windows 9x, Mac OS 9): the megabytes of\n"
 		"video memory a frame's textures may take. Those larger than fit are drawn\n"
 		"smaller. 0: what the card has; -1: no limit." },
+	{ "display.old_card_detail", _config_string, "\"auto\"", "HALO_OLD_CARD_DETAIL", _environment_value, _platform_desktop,
+		"With the renderer for old cards (Windows 9x, Mac OS 9): \"full\" draws all\n"
+		"it can; \"reduced\" leaves out reflections and highlights and takes\n"
+		"simpler models sooner; \"low\" also leaves out grass and moving lights,\n"
+		"takes the simplest models soonest and textures of half the size.\n"
+		"\"auto\" chooses by the machine." },
 	{ "display.vsync", _config_boolean, "true", "HALO_NO_VSYNC", _environment_set_is_false, _platform_all,
 		"Wait for the display between frames; false draws as fast as possible." },
 	{ "display.max_fps", _config_integer, "0", "HALO_MAX_FPS", _environment_value, _platform_all,
@@ -2090,6 +2096,7 @@ static const struct
 {
 	{ "display.mode", { "", "fullscreen", "borderless", "windowed", NULL }, "display.fullscreen's" },
 	{ "display.resolution_scaling", { "native", "75%", "50%", "25%", "original", NULL }, NULL },
+	{ "display.old_card_detail", { "auto", "full", "reduced", "low", NULL }, NULL },
 	{ "display.anti_aliasing", { "off", "fxaa", "smaa", "ssaa2x", "msaa2x", "msaa4x", "msaa8x", NULL }, NULL },
 	{ "display.hud_button_style", { "classic", "gems", "menu_gems", "dark_gems", "xbox_modern",
 		"ps_classic", "ps_gems", "ps_dark_gems", "ps_modern", "switch_classic", "switch_gems", "switch_modern", NULL }, NULL },

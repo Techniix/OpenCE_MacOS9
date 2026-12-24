@@ -687,7 +687,7 @@ struct texture_entry
 	brought down when what one frame draws does not fit the card's memory: a
 	card that has to be sent its textures again every frame is many times
 	slower than one that draws some of them with half the texels each way */
-	unsigned long texels, full_texels, most_texels, made_with;
+	unsigned long texels, full_texels, most_texels, made_with, wanted_texels;
 	struct retro_texture texture;
 	/* nothing could be made of it (an unsupported kind): not tried again */
 	BOOL failed;
@@ -719,6 +719,8 @@ static unsigned long palette_hash(const D3DPalette *palette)
 		hash = (hash ^ colors[index]) * 16777619UL;
 	return hash;
 }
+
+static unsigned long texels_wanted(const struct xgpu_texture_description *description);
 
 static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_description *description,
 	const D3DPalette *palette)
@@ -766,7 +768,7 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 	entry->video_bytes = fit_width * fit_height * 2 * (description->levels > 1 ? 4 : 3) / 3;
 	statistics.all_bytes += entry->video_bytes;
 	entry->texels = fit_width * fit_height;
-	if (!entry->most_texels)
+	if (entry->most_texels == entry->wanted_texels)
 		entry->full_texels = entry->texels;
 	statistics.upload_bytes += fit_width * fit_height * 2;
 }
@@ -821,6 +823,7 @@ int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, 
 		entry->palette_hash = hash;
 		entry->address = (unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data);
 		entry->bytes = level_bytes(&description, 0);
+		entry->most_texels = entry->wanted_texels = texels_wanted(&description);
 		entry->next = *bucket;
 		*bucket = entry;
 		statistics.entries++;
@@ -830,7 +833,7 @@ int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, 
 	/* made, or written since it was */
 	written = entry->texture.name && memory_watch_generation(entry->address, entry->bytes) > entry->generation;
 	if (written)
-		entry->most_texels = 0;
+		entry->most_texels = entry->wanted_texels;
 	if (!entry->texture.name || written || entry->made_with != entry->most_texels)
 	{
 		entry_upload(entry, &description, palette);
@@ -861,6 +864,13 @@ static unsigned long budget(void)
 		platform_log("textures: %lu KB for a frame", bytes / 1024);
 	}
 	return bytes;
+}
+
+/* the most texels a texture starts with (0: all): fewer at low detail, but for
+what is drawn as large as it is (no mipmaps: the HUD, text, menus) */
+static unsigned long texels_wanted(const struct xgpu_texture_description *description)
+{
+	return retro_detail() < 1 && description->levels > 1 ? 128 * 128 : 0;
 }
 
 static unsigned long bytes_with(const struct texture_entry *entry, unsigned long most)
@@ -919,7 +929,7 @@ static void budget_check(unsigned long frame)
 			if (entry->last_used != frame - 1)
 				continue;
 			total += bytes_with(entry, entry->most_texels);
-			full += bytes_with(entry, 0);
+			full += bytes_with(entry, entry->wanted_texels);
 		}
 	}
 	if (over)
@@ -955,7 +965,7 @@ static void budget_check(unsigned long frame)
 		for (index = 0; index < CACHE_BUCKET_COUNT; index++)
 			for (entry = buckets[index]; entry; entry = entry->next)
 				if (entry->last_used == frame - 1)
-					entry->most_texels = 0;
+					entry->most_texels = entry->wanted_texels;
 	}
 	over = under = 0;
 }

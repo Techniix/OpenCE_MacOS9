@@ -188,6 +188,23 @@ float halo_screen_pixel_scale(void)
 	return 1.0f;
 }
 
+/* display.old_card_detail: 2 all, 1 reduced, 0 low */
+int retro_detail(void)
+{
+	static int detail = -1;
+
+	if (detail < 0)
+	{
+		const char *setting = config_string("display.old_card_detail");
+
+		detail = !setting ? 2 : !strcmp(setting, "low") ? 0 : !strcmp(setting, "reduced") ? 1 :
+			!strcmp(setting, "full") ? 2 : retro_machine_detail();
+		platform_log("Direct3D: %s detail (display.old_card_detail %s)", detail == 2 ? "full" : detail ? "reduced" : "low",
+			setting ? setting : "");
+	}
+	return detail;
+}
+
 int halo_model_detail_stock(void)
 {
 	return TRUE;
@@ -195,8 +212,9 @@ int halo_model_detail_stock(void)
 
 float halo_model_detail_scale(int level)
 {
-	(void)level;
-	return 1.0f;
+	static const float levels[] = { 0.35f, 0.6f, 1.0f }, drawn[] = { 0.6f, 1.0f, 1.0f };
+
+	return (level ? levels : drawn)[retro_detail()];
 }
 
 float halo_screen_scale(void)
@@ -565,10 +583,12 @@ HRESULT WINAPI Direct3D_CreateDevice(UINT adapter, D3DDEVTYPE device_type, void 
 
 			lens_flares_occluded_by_ray = TRUE;
 		}
+		old_card_detail_apply(retro_detail());
 		if (!config_boolean("debug.null_renderer") && platform_video_initialize(SCREEN_WIDTH, SCREEN_HEIGHT))
 			gl_initialize();
 		else
 			platform_log("Direct3D: running without a window (nothing is displayed)");
+		old_card_detail_apply(retro_detail());
 		device.created = TRUE;
 	}
 	*returned_device = device_pointer();

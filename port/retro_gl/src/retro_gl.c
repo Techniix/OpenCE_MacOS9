@@ -115,6 +115,14 @@ void retro_gl_check(void)
 
 unsigned long retro_gl_texture_memory;
 
+#ifndef macintosh
+/* (Mac OS 9's is port/retro_sdl/src/macos9.c's) */
+int retro_machine_detail(void)
+{
+	return 2;
+}
+#endif
+
 int retro_gl_has_extension(const char *name)
 {
 	const char *extensions = RGL.rgl_glGetString ? (const char *)RGL.rgl_glGetString(RGL_EXTENSIONS) : NULL;

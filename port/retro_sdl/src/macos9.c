@@ -7,7 +7,7 @@ on the Toolbox that Mac OS 8.6 and 9 have. OpenGL is Apple's, through AGL,
 looked up as the program runs; sound is the Sound Manager's; threads are
 port/macos9/src/threads.c's.
 
-What it does without: gamepads (none are listed), recording, the 2D renderer
+Gamepads are in macos9_pads.c. What it does without: recording, the 2D renderer
 (the updater's window), PNG pictures, colour pointers, display modes other
 than the desktop's (fullscreen covers the screen as it is).
 */
@@ -26,6 +26,9 @@ than the desktop's (fullscreen covers the screen as it is).
 #include "retro_sdl_backend.h"
 #include "posix.h"
 #include "../../macos9/src/application.h"
+
+/* macos9_pads.c */
+void macos9_pads_pump(void);
 
 int coop_nanosleep(const struct timespec *duration, struct timespec *remaining);
 void platform_log(const char *format, ...);
@@ -1372,6 +1375,7 @@ void SDL_PumpEvents(void)
 	}
 	keys_read();
 	mouse_read();
+	macos9_pads_pump();
 }
 
 bool SDL_PollEvent(SDL_Event *event)
@@ -1576,6 +1580,29 @@ static void memory_find(SDL_Window *window)
 	if (first)
 		p_aglDestroyRendererInfo(first);
 	retro_gl_texture_memory = most;
+}
+
+/* what display.old_card_detail's "auto" is here (port/retro_gl): 2 all, 1
+reduced, 0 low. A G3's processor does all of the vertices' work, without the
+G4's vector unit in ATI's driver either */
+int retro_machine_detail(void)
+{
+	long processor = 0, clock = 0;
+	unsigned long megahertz;
+	int detail;
+	bool small_card = retro_gl_texture_memory && retro_gl_texture_memory <= 16UL << 20;
+
+	/* (Gestalt's native processor, 0x10C the first G4; its clock, in Hz) */
+	Gestalt('cput', &processor);
+	Gestalt('pclk', &clock);
+	megahertz = (unsigned long)clock / 1000000;
+	if (processor < 0x010C)
+		detail = megahertz < 500 || small_card ? 0 : 1;
+	else
+		detail = megahertz < 600 || small_card ? 1 : 2;
+	platform_log("this Mac: processor %lx at %lu MHz, %lu KB for textures: %s detail", processor, megahertz,
+		retro_gl_texture_memory / 1024, detail == 2 ? "full" : detail ? "reduced" : "low");
+	return detail;
 }
 
 SDL_GLContext SDL_GL_CreateContext(SDL_Window *window)
@@ -2197,91 +2224,7 @@ void SDL_DestroyAudioStream(SDL_AudioStream *stream)
 	free(stream);
 }
 
-/* ---------- gamepads and joysticks: none (yet) */
-
-SDL_JoystickID *SDL_GetGamepads(int *count)
-{
-	if (count)
-		*count = 0;
-	return (SDL_JoystickID *)calloc(1, sizeof(SDL_JoystickID));
-}
-
-SDL_Gamepad *SDL_OpenGamepad(SDL_JoystickID identifier)
-{
-	(void)identifier;
-	SDL_SetError("no gamepads");
-	return NULL;
-}
-
-void SDL_CloseGamepad(SDL_Gamepad *gamepad)
-{
-	(void)gamepad;
-}
-
-SDL_Gamepad *SDL_GetGamepadFromID(SDL_JoystickID identifier)
-{
-	(void)identifier;
-	return NULL;
-}
-
-SDL_JoystickID SDL_GetGamepadID(SDL_Gamepad *gamepad)
-{
-	(void)gamepad;
-	return 0;
-}
-
-const char *SDL_GetGamepadName(SDL_Gamepad *gamepad)
-{
-	(void)gamepad;
-	return NULL;
-}
-
-const char *SDL_GetGamepadPath(SDL_Gamepad *gamepad)
-{
-	(void)gamepad;
-	return NULL;
-}
-
-Uint16 SDL_GetGamepadVendor(SDL_Gamepad *gamepad)
-{
-	(void)gamepad;
-	return 0;
-}
-
-Uint16 SDL_GetGamepadProduct(SDL_Gamepad *gamepad)
-{
-	(void)gamepad;
-	return 0;
-}
-
-SDL_GamepadType SDL_GetGamepadType(SDL_Gamepad *gamepad)
-{
-	(void)gamepad;
-	return SDL_GAMEPAD_TYPE_UNKNOWN;
-}
-
-bool SDL_GetGamepadButton(SDL_Gamepad *gamepad, SDL_GamepadButton button)
-{
-	(void)gamepad;
-	(void)button;
-	return false;
-}
-
-Sint16 SDL_GetGamepadAxis(SDL_Gamepad *gamepad, SDL_GamepadAxis axis)
-{
-	(void)gamepad;
-	(void)axis;
-	return 0;
-}
-
-bool SDL_RumbleGamepad(SDL_Gamepad *gamepad, Uint16 low, Uint16 high, Uint32 duration)
-{
-	(void)gamepad;
-	(void)low;
-	(void)high;
-	(void)duration;
-	return SDL_SetError("no gamepads");
-}
+/* ---------- virtual joysticks: none (gamepads: macos9_pads.c) */
 
 SDL_JoystickID SDL_AttachVirtualJoystick(const SDL_VirtualJoystickDesc *description)
 {

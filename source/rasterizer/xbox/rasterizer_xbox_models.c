@@ -522,6 +522,11 @@ typedef char verify_shader_model_reflection_cube_map_offset[
 
 /* ---------- globals */
 
+/* port: a model of two sides (leaves) drawn once, both lit as its front,
+instead of once for each side: half of the vertices, for slow machines
+(port/linux/game/old_card_detail.c) */
+boolean models_two_sided_at_once = FALSE;
+
 static struct render_animation const *transparent_geometry_cached_animation = NULL;
 static struct render_lighting const *transparent_geometry_cached_lighting = NULL;
 static short transparent_geometry_cached_node_matrix_count = 0;
@@ -2334,7 +2339,10 @@ void _rasterizer_model_draw(
 				IDirect3DDevice8_SetRenderState(
 					global_d3d_device,
 					D3DRS_CULLMODE,
-					D3DCULL_CCW);
+					/* port: (models_two_sided_at_once) */
+					models_two_sided_at_once &&
+						TEST_FLAG(shader_model->model.flags, _shader_model_two_sided_bit) ?
+						D3DCULL_NONE : D3DCULL_CCW);
 
 				rasterizer_draw(
 					triangle_buffer,
@@ -2358,7 +2366,8 @@ void _rasterizer_model_draw(
 
 				if (TEST_FLAG(
 						shader_model->model.flags,
-						_shader_model_two_sided_bit))
+						_shader_model_two_sided_bit) &&
+					!models_two_sided_at_once /* port */)
 				{
 					vertex_constants[0].n[0] =
 						shader_model->model.detail_map_scale;

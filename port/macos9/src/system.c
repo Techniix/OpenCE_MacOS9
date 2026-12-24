@@ -234,11 +234,13 @@ int pause(void)
 void macos9_screen_restore(void);
 /* net_ot.c's */
 void macos9_net_stop(void);
+void macos9_pads_stop(void);
 
 void _exit(int status)
 {
 	(void)status;
 	macos9_net_stop();
+	macos9_pads_stop();
 	macos9_screen_restore();
 	ExitToShell();
 	for (;;)

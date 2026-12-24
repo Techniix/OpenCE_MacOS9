@@ -59,6 +59,7 @@ RETRO_GL_REPLACED = {"d3d8_gl.c", "xbox_textures.c", "nv2a_vsh.c", "nv2a_psh.c",
 LEFT_OUT = re.compile(
     r"port/linux/src/(posix_\w+|memory_watch|updater|server_http)\.c|port/third_party/(mbedtls|miniupnpc)/")
 MAC_SOURCES = ["port/macos9/src/*.c", "port/retro_sdl/src/common.c", "port/retro_sdl/src/macos9.c",
+               "port/retro_sdl/src/macos9_pads.c",
                "port/web/src/web_net.c"]
 # (import libraries of the system's: InterfaceLib is Retro68's own default)
 LIBRARIES = ["-lThreadsLib", "-lAppearanceLib"]

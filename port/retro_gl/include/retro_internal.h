@@ -163,6 +163,12 @@ int retro_meter_shader(void);
 int retro_meter_prepare(struct retro_vertex *vertices, unsigned long count);
 /* a texture was deleted: its name may be given again (retro_pixel.c) */
 void retro_pixel_texture_gone(RGLuint name);
+/* display.old_card_detail, and what "auto" is on this machine (the system's
+part of the port says; 2 all, 1 reduced, 0 low) */
+int retro_detail(void);
+int retro_machine_detail(void);
+/* port/linux/game/old_card_detail.c */
+void old_card_detail_apply(int detail);
 /* whether a texture's texels are a render target's (the device knows) */
 int retro_device_is_render_target(DWORD data);
 
