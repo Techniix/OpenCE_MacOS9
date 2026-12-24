@@ -141,6 +141,19 @@ def data_section_pad(path, extra=4096):
     path.write_bytes(data)
 
 
+def has_bundle(path):
+    """The file's flag (MacBinary's header) that has the Finder look in it for its icon."""
+    data = bytearray(path.read_bytes())
+    data[73] |= 0x20
+    crc = 0
+    for byte in data[:124]:
+        crc ^= byte << 8
+        for _ in range(8):
+            crc = (crc << 1 ^ (0x1021 if crc & 0x8000 else 0)) & 0xFFFF
+    struct.pack_into(">H", data, 124, crc)
+    path.write_bytes(data)
+
+
 def compile_and_link(filter_text, threads):
     """(where the toolchain is)"""
     toolchain = Path(os.environ["RETRO68"])
@@ -190,10 +203,11 @@ def compile_and_link(filter_text, threads):
             tools = toolchain / "bin"
             subprocess.check_call([str(tools / "MakePEF"), str(program), "-o", str(BUILD / "Halo.pef")])
             data_section_pad(BUILD / "Halo.pef")
-            subprocess.check_call([str(tools / "Rez"), "port/macos9/halo.r", "-I", str(toolchain / "RIncludes"), "-I",
+            subprocess.check_call([str(tools / "Rez"), "port/macos9/halo.r", "-I", "port/macos9", "-I", str(toolchain / "RIncludes"), "-I",
                                    str(toolchain / "powerpc-apple-macos/RIncludes"),
                                    "--data", str(BUILD / "Halo.pef"), "-o", str(BUILD / "Halo.bin"),
                                    "--cc", str(BUILD / "Halo.dsk"), "-t", "APPL", "-c", "HalO"])
+            has_bundle(BUILD / "Halo.bin")
     (BUILD / "report.txt").write_text("\n".join(report) + "\n")
     print("\n".join(report[:120]))
     return 1 if failed else 0

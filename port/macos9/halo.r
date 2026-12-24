@@ -3,6 +3,8 @@
 #include "Processes.r"
 #include "CodeFragments.r"
 #include "MacTypes.r"
+#include "Finder.r"
+#include "icon.r"
 
 resource 'cfrg' (0) {
 	{
@@ -28,7 +30,7 @@ resource 'SIZE' (-1) {
 	dontGetFrontClicks,
 	ignoreChildDiedEvents,
 	is32BitCompatible,
-	notHighLevelEventAware,
+	isHighLevelEventAware,
 	onlyLocalHLEvents,
 	notStationeryAware,
 	dontUseTextEditServices,
@@ -39,8 +41,31 @@ resource 'SIZE' (-1) {
 	64 * 1024 * 1024
 };
 
+/* its icon, for the Finder: 'HalO' is the program's signature */
+data 'HalO' (0) {
+	$"00"
+};
+
+resource 'FREF' (128) {
+	'APPL', 0, ""
+};
+
+resource 'BNDL' (128) {
+	'HalO', 0,
+	{
+		'ICN#', { 0, 128 };
+		'FREF', { 0, 128 }
+	}
+};
+
 resource 'vers' (1) {
-	0x00, 0x01, development, 0x01, verUS,
-	"0.0.1",
-	"OpenCE for Mac OS 9"
+	0x00, 0x20, development, 0x02, verUS,
+	"0.2d2",
+	"0.2d2, OpenCE for Mac OS 9"
+};
+
+resource 'vers' (2) {
+	0x00, 0x20, development, 0x02, verUS,
+	"0.2d2",
+	"Halo: Combat Evolved for Mac OS 9"
 };

@@ -25,6 +25,7 @@ than the desktop's (fullscreen covers the screen as it is).
 
 #include "retro_sdl_backend.h"
 #include "posix.h"
+#include "../../macos9/src/application.h"
 
 int coop_nanosleep(const struct timespec *duration, struct timespec *remaining);
 void platform_log(const char *format, ...);
@@ -814,6 +815,7 @@ SDL_Window *SDL_CreateWindow(const char *title, int width, int height, SDL_Windo
 	SDL_Window *window;
 	SDL_Rect usable;
 
+	macos9_application_start();
 	if (the_window)
 	{
 		SDL_SetError("one window only");
@@ -1242,11 +1244,38 @@ static void front_changed(bool front)
 	memset(&event, 0, sizeof(event));
 	event.window.windowID = 1;
 	event_push(front ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST, &event);
-	/* (another program needs its menus, and the screen as it was) */
-	if (dsp.reserved)
-		p_DSpContext_SetState(dsp.reserved, front ? DSP_ACTIVE : DSP_PAUSED);
-	if (the_window && (the_window->flags & SDL_WINDOW_FULLSCREEN))
-		menu_bar_show(!front);
+	/* another program needs its menus, the pointer, the screen as it was,
+	and what the game's window covers */
+	if (the_window && the_window->handle && (the_window->flags & SDL_WINDOW_FULLSCREEN))
+	{
+		if (!front)
+		{
+			drawable_set(NULL);
+			HideWindow(the_window->handle);
+			menu_bar_show(true);
+			display_mode_restore();
+			DrawMenuBar();
+		}
+		else
+		{
+			RGBColor black = { 0, 0, 0 };
+			Rect inside = { 0, 0, (short)the_window->height, (short)the_window->width };
+
+			display_mode_set(the_window->width, the_window->height);
+			menu_bar_show(false);
+			MoveWindow(the_window->handle, 0, 0, true);
+			ShowWindow(the_window->handle);
+			SetPort((GrafPtr)the_window->handle);
+			RGBBackColor(&black);
+			EraseRect(&inside);
+			drawable_set(the_window);
+		}
+		platform_log("the game is %s", front ? "in front again" : "behind another program");
+	}
+	if (front)
+		cursor_apply(cursor_shown && (!the_window || !the_window->relative));
+	else
+		cursor_apply(true);
 }
 
 static void quit_push(void)
@@ -1255,6 +1284,11 @@ static void quit_push(void)
 
 	memset(&event, 0, sizeof(event));
 	event_push(SDL_EVENT_QUIT, &event);
+}
+
+void macos9_quit_ask(void)
+{
+	quit_push();
 }
 
 static void mouse_down(const EventRecord *record)
@@ -1283,6 +1317,11 @@ static void mouse_down(const EventRecord *record)
 			drawable_set(the_window);
 		}
 		break;
+	case inMenuBar:
+		cursor_apply(true);
+		macos9_menu_choose(MenuSelect(record->where));
+		cursor_apply(cursor_shown && (!the_window || !the_window->relative));
+		break;
 	case inGoAway:
 		if (TrackGoAway(window, record->where))
 			quit_push();
@@ -1299,7 +1338,8 @@ void SDL_PumpEvents(void)
 {
 	EventRecord record;
 
-	while (WaitNextEvent(everyEvent, &record, 0, NULL))
+	/* (behind another program, the time is mostly that program's) */
+	while (WaitNextEvent(everyEvent, &record, in_front ? 0 : 1, NULL))
 	{
 		switch (record.what)
 		{
@@ -1322,6 +1362,9 @@ void SDL_PumpEvents(void)
 		case osEvt:
 			if ((record.message >> 24 & 0xFF) == suspendResumeMessage)
 				front_changed((record.message & resumeFlag) != 0);
+			break;
+		case kHighLevelEvent:
+			macos9_apple_event(&record);
 			break;
 		default:
 			break;
@@ -1454,8 +1497,10 @@ static void drawable_set(SDL_Window *window)
 {
 	if (!the_context)
 		return;
-	p_aglSetDrawable(the_context, (CGrafPtr)window->handle);
-	p_aglUpdateContext(the_context);
+	/* (NULL: what is drawn goes nowhere, and the textures stay) */
+	p_aglSetDrawable(the_context, window ? (CGrafPtr)window->handle : NULL);
+	if (window)
+		p_aglUpdateContext(the_context);
 	p_aglSetCurrentContext(the_context);
 }
 
@@ -1623,7 +1668,8 @@ bool SDL_GL_SwapWindow(SDL_Window *window)
 {
 	if (!window || !the_context)
 		return SDL_SetError("cannot swap");
-	p_aglSwapBuffers(the_context);
+	if (in_front || !(window->flags & SDL_WINDOW_FULLSCREEN))
+		p_aglSwapBuffers(the_context);
 	return true;
 }
 
