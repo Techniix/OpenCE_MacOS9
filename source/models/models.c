@@ -965,7 +965,7 @@ static void model_data_error(
 /* port: for the slowest machines (port/linux/game/old_card_detail.c): the most
 detailed level is only the first-person weapon's and the sky's (which come with
 no size), what is around the camera, as a dropship, is drawn at its middle one,
-and the many things of a single level, trees, rocks and crates, not at all
+the rest at the levels of things of half their size, and the many things of a single level, trees, rocks and crates, not at all
 while they are a few pixels */
 boolean models_simplest_first = FALSE;
 
@@ -1041,6 +1041,9 @@ void render_model(
 		real detail_level_pixels = level_of_detail_pixels*halo_model_detail_scale(TRUE);
 		/* port: how the permutations take that level (display.model_detail) */
 		short detail_rules;
+
+		if (models_simplest_first)
+			detail_level_pixels *= 0.5f;
 
 		if (!region_permutation_indices)
 		{

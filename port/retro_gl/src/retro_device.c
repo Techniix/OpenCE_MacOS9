@@ -1476,9 +1476,7 @@ static void first_vertex_find(const struct retro_vertex_program *program, const 
 	static struct { unsigned long hash, frame, times; } used[COUNT];
 	unsigned long hash = 2166136261UL, at, element, word;
 
-	/* (what the game hands on vertex by vertex, as its smoke, is another
-	each time) */
-	if (!draw->bases[0] || !program->element_count || draw->bases[0] == (const unsigned char *)device.immediate_vertices)
+	if (!draw->bases[0] || !program->element_count)
 	{
 		vertices_run(program, state, draw, 1, out);
 		return;
