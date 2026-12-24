@@ -658,6 +658,20 @@ struct judgement
 	float textures[4][4];
 };
 
+/* a color's bytes in coarse steps (nothing and all apart): what fades or
+glows from frame to frame is judged once a step */
+static DWORD coarse(DWORD color)
+{
+	static unsigned char steps[256];
+	int index;
+
+	if (!steps[255])
+		for (index = 1; index < 256; index++)
+			steps[index] = (unsigned char)(index == 255 ? 7 : 1 + index / 43);
+	return (DWORD)steps[color >> 24 & 0xff] << 24 | (DWORD)steps[color >> 16 & 0xff] << 16 |
+		(DWORD)steps[color >> 8 & 0xff] << 8 | steps[color & 0xff];
+}
+
 static struct judgement *judgement_find(const struct retro_vertex *vertex, unsigned long registers)
 {
 	enum { COUNT = 512 };
@@ -671,15 +685,18 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	key.shader = retro_pixel_hash();
 	for (index = 0; index < 8; index++)
 	{
-		key.constants[index] = state[D3DRS_PSCONSTANT0_0 + index];
-		key.constants[8 + index] = state[D3DRS_PSCONSTANT1_0 + index];
+		key.constants[index] = coarse(state[D3DRS_PSCONSTANT0_0 + index]);
+		key.constants[8 + index] = coarse(state[D3DRS_PSCONSTANT1_0 + index]);
 	}
-	key.constants[16] = state[D3DRS_PSFINALCOMBINERCONSTANT0];
-	key.constants[17] = state[D3DRS_PSFINALCOMBINERCONSTANT1];
-	key.constants[18] = state[D3DRS_FOGCOLOR];
-	memcpy(key.diffuse, vertex->diffuse, 4);
-	memcpy(key.specular, vertex->specular, 4);
-	key.fog = (unsigned char)(unit_clamp(vertex->fog) * 255.0f);
+	key.constants[16] = coarse(state[D3DRS_PSFINALCOMBINERCONSTANT0]);
+	key.constants[17] = coarse(state[D3DRS_PSFINALCOMBINERCONSTANT1]);
+	key.constants[18] = coarse(state[D3DRS_FOGCOLOR]);
+	for (index = 0; index < 4; index++)
+	{
+		key.diffuse[index] = (unsigned char)coarse(vertex->diffuse[index]);
+		key.specular[index] = (unsigned char)coarse(vertex->specular[index]);
+	}
+	key.fog = (unsigned char)coarse((DWORD)(unit_clamp(vertex->fog) * 255.0f));
 	key.used = TRUE;
 	hash = key.shader;
 	for (index = 0; index < 19; index++)

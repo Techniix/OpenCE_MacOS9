@@ -8,7 +8,9 @@ sample and one color, which the combiners make of the program's outputs
 those results back: what they do not depend on is never computed (fog no
 shader reads, coordinates no unit samples, the screen-space position), and
 what depends on no vertex (most of a program is matrices and tints) is
-computed once a draw.
+computed once a draw. Constants that are zero are taken out as such, in a
+pipeline of their own: a light that is not there is a color of zero, and with
+it all that the light would take.
 
 The rest runs on each vertex: as PowerPC code made here, where that is the
 processor, or a batch of vertices at a time, one operation over all of them,
@@ -118,6 +120,10 @@ struct pipeline_key
 	unsigned long stages;
 	/* the elements a stream gives, and the streams' strides */
 	unsigned long elements;
+	/* the vertices are listed */
+	unsigned long listed;
+	/* the components of c[] that are zero, hashed twice */
+	unsigned long zeros[2];
 	unsigned long strides;
 	unsigned long layout;
 };
@@ -442,6 +448,56 @@ static int reciprocal_root(int value)
 	return y;
 }
 
+/* the constants a program reads by name, a bit for each component, and those
+of them that are zero at a draw */
+struct constant_bits
+{
+	unsigned long bits[RETRO_CONSTANT_COUNT / 8];
+};
+
+static struct constant_bits zero_constants;
+
+static BOOL constant_bit(const struct constant_bits *constants, int index)
+{
+	return (constants->bits[index >> 5] >> (index & 31)) & 1;
+}
+
+static void constants_read(const struct retro_vertex_program *program, struct constant_bits *constants)
+{
+	unsigned long index;
+	int component;
+
+	memset(constants, 0, sizeof(*constants));
+	for (index = 0; index < program->instruction_count; index++)
+	{
+		const struct retro_vertex_instruction *instruction = &program->instructions[index];
+		const struct retro_vertex_operand *operands[3];
+		int which;
+
+		operands[0] = &instruction->a;
+		operands[1] = &instruction->b;
+		operands[2] = &instruction->c;
+		if (instruction->relative || instruction->constant >= RETRO_CONSTANT_COUNT)
+			continue;
+		for (which = 0; which < 3; which++)
+		{
+			if (!(instruction->reads & (1 << which)) || operands[which]->mux != _mux_constant)
+				continue;
+			for (component = 0; component < 4; component++)
+			{
+				int bit = instruction->constant * 4 + operands[which]->swizzle[component];
+
+				constants->bits[bit >> 5] |= 1UL << (bit & 31);
+			}
+		}
+	}
+}
+
+static int constant(int index)
+{
+	return constant_bit(&zero_constants, index) ? literal(0.0f) : leaf(_op_constant, index, -UNBOUNDED, UNBOUNDED);
+}
+
 static void program_build(const struct retro_vertex_program *program, unsigned long elements,
 	struct program_result *result)
 {
@@ -490,11 +546,11 @@ static void program_build(const struct retro_vertex_program *program, unsigned l
 					value = inputs[instruction->input][from];
 				else if (operand->mux == _mux_constant)
 				{
-					int constant = instruction->constant < RETRO_CONSTANT_COUNT ? instruction->constant :
+					int number = instruction->constant < RETRO_CONSTANT_COUNT ? instruction->constant :
 						RETRO_CONSTANT_COUNT - 1;
 
-					value = instruction->relative ? node_new(_op_relative, address, -1, -1, constant * 4 + from, 0.0f,
-						-UNBOUNDED, UNBOUNDED) : leaf(_op_constant, constant * 4 + from, -UNBOUNDED, UNBOUNDED);
+					value = instruction->relative ? node_new(_op_relative, address, -1, -1, number * 4 + from, 0.0f,
+						-UNBOUNDED, UNBOUNDED) : constant(number * 4 + from);
 				}
 				values[which][component] = operand->negate ? negate(value) : value;
 			}
@@ -1204,6 +1260,13 @@ static void batches_run(const struct pipeline *pipeline, const struct retro_pipe
 				const unsigned char *source = draw->bases[element] + first * stride;
 
 				(void)declared;
+				if (draw->list)
+				{
+					for (vertex = 0; vertex < batch; vertex++)
+						result[vertex] = input_value(operation->type, draw->bases[element] + draw->list[first + vertex] * stride,
+							operation->index % 4);
+					continue;
+				}
 				for (vertex = 0; vertex < batch; vertex++, source += stride)
 					result[vertex] = input_value(operation->type, source, operation->index % 4);
 				continue;
@@ -1280,7 +1343,8 @@ struct code_arguments
 	const float *bytes;
 	const float *packed;
 	const float *packed_z;
-	const unsigned char *streams[6];
+	const unsigned char *streams[4];
+	const unsigned short *list;
 };
 
 #ifdef PIPELINE_POWERPC
@@ -1292,10 +1356,10 @@ struct code_arguments
 enum
 {
 	CODE_SIZE = 0x80000,
-	MAXIMUM_STREAMS = 6,
+	MAXIMUM_STREAMS = 4,
 	/* registers */
 	_r_uniforms = 4, _r_out = 5, _r_constants = 6, _r_bytes = 7, _r_packed = 8, _r_packed_z = 9, _r_scratch = 10,
-	_r_stream0 = 14, _r_address0 = 20, ADDRESS_REGISTERS = 8,
+	_r_stream0 = 14, _r_base0 = 18, _r_list = 22, _r_index = 23, _r_address0 = 24, ADDRESS_REGISTERS = 8,
 	/* f0 is for the moment, f1 to f13 values, f14 on the uniforms used most */
 	_f_first = 1, _f_last = 13, _f_pinned = 14, PINNED = 18,
 	/* the frame */
@@ -1334,6 +1398,8 @@ static void emit(unsigned long instruction)
 #define LBZ(t, d, r) D_FORM(34, t, r, d)
 #define STB(t, d, r) D_FORM(38, t, r, d)
 #define LHA(t, d, r) D_FORM(42, t, r, d)
+#define LHZU(t, d, r) D_FORM(41, t, r, d)
+#define MULLI(t, r, d) D_FORM(7, t, r, d)
 #define ADDI(t, r, d) D_FORM(14, t, r, d)
 #define ADDIS(t, r, d) D_FORM(15, t, r, d)
 #define XORIS(t, r, d) D_FORM(27, r, t, d)
@@ -1709,7 +1775,12 @@ static void code_make(struct pipeline *pipeline, const struct retro_vertex_progr
 	LWZ(_r_packed, offsetof(struct code_arguments, packed), 3);
 	LWZ(_r_packed_z, offsetof(struct code_arguments, packed_z), 3);
 	for (index = 0; index < streams; index++)
-		LWZ(_r_stream0 + index, offsetof(struct code_arguments, streams) + index * 4, 3);
+		LWZ((pipeline->key.listed ? _r_base0 : _r_stream0) + index, offsetof(struct code_arguments, streams) + index * 4, 3);
+	if (pipeline->key.listed)
+	{
+		LWZ(_r_list, offsetof(struct code_arguments, list), 3);
+		ADDI(_r_list, _r_list, -2);
+	}
 	emit(0x7C0903A6UL | (unsigned long)_r_scratch << 21); /* mtctr */
 	ADDIS(_r_scratch, 0, 0x4330);
 	STW(_r_scratch, FRAME_MAGIC, 1);
@@ -1744,6 +1815,15 @@ static void code_make(struct pipeline *pipeline, const struct retro_vertex_progr
 	}
 
 	loop = code.used;
+	if (pipeline->key.listed)
+	{
+		LHZU(_r_index, 2, _r_list);
+		for (index = 0; index < streams; index++)
+		{
+			MULLI(_r_scratch, _r_index, stream_strides[index]);
+			ADD(_r_stream0 + index, _r_base0 + index, _r_scratch);
+		}
+	}
 	for (index = 0; index < pipeline->operation_count; index++)
 	{
 		allocation.at = index;
@@ -1774,7 +1854,7 @@ static void code_make(struct pipeline *pipeline, const struct retro_vertex_progr
 		STB(_r_scratch, pipeline->outputs[index].offset, _r_out);
 	}
 	ADDI(_r_out, _r_out, sizeof(struct retro_vertex));
-	for (index = 0; index < streams; index++)
+	for (index = 0; index < streams && !pipeline->key.listed; index++)
 		if (stream_strides[index])
 			ADDI(_r_stream0 + index, _r_stream0 + index, stream_strides[index]);
 	emit(0x42000000UL | (((loop - code.used) * 4) & 0xfffc)); /* bdnz */
@@ -1807,6 +1887,7 @@ static void code_run(const struct pipeline *pipeline, const struct retro_vertex_
 	arguments.bytes = byte_values;
 	arguments.packed = packed_values;
 	arguments.packed_z = packed_z_values;
+	arguments.list = draw->list;
 	for (index = 0; index < (int)program->element_count; index++)
 	{
 		if (!(pipeline->key.elements & (1UL << index)))
@@ -1903,6 +1984,7 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 	key.textures = textures;
 	key.stages = stages;
 	key.layout = program->element_count;
+	key.listed = draw->list != NULL;
 	for (index = 0; index < (int)program->element_count; index++)
 	{
 		if (draw->bases[index])
@@ -1913,10 +1995,46 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 		key.layout = mixed(key.layout, (unsigned long)program->elements[index].type << 24 |
 			(unsigned long)program->elements[index].reg << 16 | program->elements[index].offset);
 	}
+	/* (which constants a program reads, kept for the last program) */
+	{
+		static struct
+		{
+			const struct retro_vertex_program *program;
+			unsigned long id;
+			struct constant_bits read;
+		} last[64];
+		unsigned long at = program->id % 64;
+		const float *constants = state->constants[0];
+		int word;
+
+		if (last[at].program != program || last[at].id != program->id)
+		{
+			last[at].program = program;
+			last[at].id = program->id;
+			constants_read(program, &last[at].read);
+		}
+		memset(&zero_constants, 0, sizeof(zero_constants));
+		for (word = 0; word < RETRO_CONSTANT_COUNT / 8 && pipeline_count < MAXIMUM_PIPELINES / 2; word++)
+		{
+			unsigned long bits = last[at].read.bits[word], zeros = 0;
+			int bit;
+
+			for (bit = 0; bits; bit++, bits >>= 1)
+				if ((bits & 1) && constants[word * 32 + bit] == 0.0f)
+					zeros |= 1UL << bit;
+			if (zeros)
+			{
+				zero_constants.bits[word] = zeros;
+				key.zeros[0] = mixed(key.zeros[0] + (unsigned long)word, zeros);
+				key.zeros[1] = (key.zeros[1] ^ zeros) * 2654435761UL + (unsigned long)word;
+			}
+		}
+	}
+	hash = mixed(hash, key.zeros[0]);
 	hash = mixed(hash, (unsigned long)program >> 4);
 	hash = mixed(hash, key.program_id);
 	hash = mixed(hash, key.shader);
-	hash = mixed(hash, key.textures << 4 | key.stages);
+	hash = mixed(hash, key.textures << 5 | key.stages << 1 | key.listed);
 	hash = mixed(hash, key.elements ^ key.strides ^ key.layout);
 	bucket = &buckets[hash % PIPELINE_BUCKETS];
 	for (pipeline = *bucket; pipeline; pipeline = pipeline->next)

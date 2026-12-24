@@ -1234,6 +1234,7 @@ static void draw_from_streams(const struct retro_vertex_program *program, unsign
 			first * draw->strides[element] : NULL;
 	}
 	draw->attributes = device.attributes[0];
+	draw->list = NULL;
 }
 
 /* the plain way: each vertex through the program */
@@ -1246,9 +1247,11 @@ static void vertices_run(const struct retro_vertex_program *program, const struc
 	memcpy(inputs, draw->attributes, sizeof(inputs));
 	for (vertex = 0; vertex < count; vertex++)
 	{
+		unsigned long from = draw->list ? draw->list[vertex] : vertex;
+
 		for (element = 0; element < program->element_count; element++)
 			if (draw->bases[element])
-				retro_vertex_fetch(&program->elements[element], draw->bases[element] + vertex * draw->strides[element],
+				retro_vertex_fetch(&program->elements[element], draw->bases[element] + from * draw->strides[element],
 					inputs[program->elements[element].reg]);
 		retro_vertex_run(program, state, (const float (*)[4])inputs, &out[vertex]);
 	}
@@ -1379,8 +1382,10 @@ void WINAPI D3DDevice_DrawVertices(D3DPRIMITIVETYPE primitive_type, UINT start_v
 void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT vertex_count, CONST WORD *index_data)
 {
 	struct retro_vertex_program *program;
+	/* each vertex's place among those used, plus one, and which they are */
+	static unsigned short places[0x10000], list[0x10000];
 	struct retro_pipeline_draw draw;
-	unsigned long minimum = 0xffff, maximum = 0, index;
+	unsigned long minimum = 0xffff, maximum = 0, index, range, used = 0;
 
 	if (!vertex_count || !index_data || !(program = draw_begin(FALSE)))
 		return;
@@ -1393,12 +1398,33 @@ void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT 
 	}
 	if (!indices_reserve(vertex_count))
 		return;
-	/* (the vertices the indices reach, from the base vertex on: index i is
-	vertex base + i) */
+	/* the vertices the indices reach, from the base vertex on (index i is
+	vertex base + i). What is seen of a level's surfaces is often drawn from
+	buffers of them all: then only the vertices used are run, a third to two
+	thirds of those between the first and the last */
+	range = maximum - minimum + 1;
+	memset(places, 0, range * sizeof(*places));
 	for (index = 0; index < vertex_count; index++)
-		device.indices[index] = (WORD)(index_data[index] - minimum);
+	{
+		unsigned long from = index_data[index] - minimum;
+
+		if (!places[from])
+		{
+			list[used] = (unsigned short)from;
+			places[from] = (unsigned short)++used;
+		}
+		device.indices[index] = (WORD)(places[from] - 1);
+	}
 	draw_from_streams(program, device.base_vertex_index + minimum, &draw);
-	vertices_draw(program, &draw, primitive_type, maximum - minimum + 1, device.indices, vertex_count);
+	if (used < range - range / 8)
+		draw.list = list;
+	else
+	{
+		for (index = 0; index < vertex_count; index++)
+			device.indices[index] = (WORD)(index_data[index] - minimum);
+		used = range;
+	}
+	vertices_draw(program, &draw, primitive_type, used, device.indices, vertex_count);
 }
 
 /* ---------- immediate mode */
@@ -1501,6 +1527,7 @@ void WINAPI D3DDevice_End(void)
 			draw.strides[index] = RETRO_ATTRIBUTE_COUNT * 16;
 		}
 		draw.attributes = device.attributes[0];
+		draw.list = NULL;
 		vertices_draw(&immediate, &draw, device.immediate_type, count, NULL, 0);
 	}
 }

@@ -111,6 +111,8 @@ struct retro_pipeline_draw
 	unsigned long strides[RETRO_ATTRIBUTE_COUNT];
 	/* what no stream gives: 16 registers of 4 */
 	const float *attributes;
+	/* which vertices, from the bases on; NULL for all in order */
+	const unsigned short *list;
 };
 
 struct retro_pipeline_result
