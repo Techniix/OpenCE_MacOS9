@@ -623,22 +623,51 @@ static int shader_scale(const struct retro_vertex *vertex, unsigned long stages)
 	return most > 1.5f ? 2 : 1;
 }
 
+/* what each texture was last told, by its name: a driver may make a texture
+ready again when it is told anything (ATI's on Mac OS 9) */
+static struct texture_told
+{
+	RGLint magnify, minify, wrap_s, wrap_t;
+} told[4096];
+
+void retro_pixel_texture_gone(RGLuint name)
+{
+	if (name < sizeof(told) / sizeof(told[0]))
+		memset(&told[name], 0, sizeof(told[name]));
+}
+
 static void unit_texture(int unit, int stage, const struct retro_texture *texture, RGLint environment)
 {
 	const DWORD *state = D3D__TextureState[stage];
 	BOOL linear = state[D3DTSS_MAGFILTER] != D3DTEXF_POINT;
 	BOOL mip = state[D3DTSS_MIPFILTER] != D3DTEXF_NONE && texture->has_mipmaps;
 
+	RGLint magnify = linear ? RGL_LINEAR : RGL_NEAREST;
+	RGLint minify = !mip ? magnify :
+		state[D3DTSS_MIPFILTER] == D3DTEXF_POINT ? (linear ? RGL_LINEAR_MIPMAP_NEAREST : RGL_NEAREST_MIPMAP_NEAREST) :
+		(linear ? RGL_LINEAR_MIPMAP_LINEAR : RGL_NEAREST_MIPMAP_LINEAR);
+	RGLint wrap_s = wrap_mode(state[D3DTSS_ADDRESSU]), wrap_t = wrap_mode(state[D3DTSS_ADDRESSV]);
+	struct texture_told *last;
+
 	unit_select(unit);
 	RGL.rgl_glEnable(RGL_TEXTURE_2D);
 	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, texture->name);
-	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG_FILTER, linear ? RGL_LINEAR : RGL_NEAREST);
-	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN_FILTER,
-		!mip ? (linear ? RGL_LINEAR : RGL_NEAREST) :
-		state[D3DTSS_MIPFILTER] == D3DTEXF_POINT ? (linear ? RGL_LINEAR_MIPMAP_NEAREST : RGL_NEAREST_MIPMAP_NEAREST) :
-		(linear ? RGL_LINEAR_MIPMAP_LINEAR : RGL_NEAREST_MIPMAP_LINEAR));
-	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_S, wrap_mode(state[D3DTSS_ADDRESSU]));
-	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_T, wrap_mode(state[D3DTSS_ADDRESSV]));
+	last = texture->name < sizeof(told) / sizeof(told[0]) ? &told[texture->name] : NULL;
+	if (!last || last->magnify != magnify)
+		RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG_FILTER, magnify);
+	if (!last || last->minify != minify)
+		RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN_FILTER, minify);
+	if (!last || last->wrap_s != wrap_s)
+		RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_S, wrap_s);
+	if (!last || last->wrap_t != wrap_t)
+		RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_T, wrap_t);
+	if (last)
+	{
+		last->magnify = magnify;
+		last->minify = minify;
+		last->wrap_s = wrap_s;
+		last->wrap_t = wrap_t;
+	}
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, environment);
 }
 

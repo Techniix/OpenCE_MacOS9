@@ -1090,7 +1090,7 @@ enum
 {
 	AGL_NONE = 0, AGL_RGBA = 4, AGL_DOUBLEBUFFER = 5, AGL_RED_SIZE = 8, AGL_GREEN_SIZE = 9, AGL_BLUE_SIZE = 10,
 	AGL_ALPHA_SIZE = 11, AGL_PIXEL_SIZE = 50, AGL_DEPTH_SIZE = 12, AGL_STENCIL_SIZE = 13, AGL_NO_RECOVERY = 72, AGL_ACCELERATED = 73,
-	AGL_SWAP_INTERVAL = 222,
+	AGL_SWAP_INTERVAL = 222, AGL_VIDEO_MEMORY = 120, AGL_TEXTURE_MEMORY = 121,
 };
 
 typedef struct agl_format_record *agl_format;
@@ -1107,7 +1107,11 @@ typedef struct agl_context_record *agl_context;
 	X(unsigned char, aglSetCurrentContext, (agl_context context)) \
 	X(void, aglSwapBuffers, (agl_context context)) \
 	X(unsigned char, aglSetInteger, (agl_context context, int name, const int *values)) \
-	X(int, aglGetError, (void))
+	X(int, aglGetError, (void)) \
+	X(void *, aglQueryRendererInfo, (const void *devices, int count)) \
+	X(void, aglDestroyRendererInfo, (void *information)) \
+	X(void *, aglNextRendererInfo, (void *information)) \
+	X(unsigned char, aglDescribeRenderer, (void *information, int property, int *value))
 
 #define X(type, name, parameters) static type (*p_##name) parameters;
 AGL_FUNCTIONS(X)
@@ -1191,6 +1195,39 @@ static int hint_number(const char *name, int value)
 	return hint && atoi(hint) > value ? atoi(hint) : value;
 }
 
+extern unsigned long retro_gl_texture_memory;
+
+/* the memory of the card, for what the textures may take of it
+(retro_textures.c): what the driver says is for textures, and no more than the
+window's two buffers and its depth leave */
+static void memory_find(SDL_Window *window)
+{
+	void *first = p_aglQueryRendererInfo(NULL, 0), *information;
+	unsigned long buffers = (unsigned long)window->width * window->height * 12, most = 0;
+
+	for (information = first; information; information = p_aglNextRendererInfo(information))
+	{
+		int accelerated = 0, video = 0, texture = 0;
+		unsigned long left;
+
+		p_aglDescribeRenderer(information, AGL_ACCELERATED, &accelerated);
+		p_aglDescribeRenderer(information, AGL_VIDEO_MEMORY, &video);
+		p_aglDescribeRenderer(information, AGL_TEXTURE_MEMORY, &texture);
+		platform_log("OpenGL: a renderer: accelerated %d, video memory %d KB, for textures %d KB", accelerated,
+			video / 1024, texture / 1024);
+		if (!accelerated || video <= 0)
+			continue;
+		left = (unsigned long)video > buffers + (4UL << 20) ? (unsigned long)video - buffers : 4UL << 20;
+		if (texture > 0 && (unsigned long)texture < left)
+			left = (unsigned long)texture;
+		if (left > most)
+			most = left;
+	}
+	if (first)
+		p_aglDestroyRendererInfo(first);
+	retro_gl_texture_memory = most;
+}
+
 SDL_GLContext SDL_GL_CreateContext(SDL_Window *window)
 {
 	int depth = hint_number(RETRO_SDL_HINT_GL_MINIMUM_DEPTH, gl_attributes.depth);
@@ -1257,6 +1294,8 @@ SDL_GLContext SDL_GL_CreateContext(SDL_Window *window)
 		p_aglDestroyContext(the_context);
 		the_context = NULL;
 	}
+	if (the_context)
+		memory_find(window);
 	return (SDL_GLContext)the_context;
 }
 

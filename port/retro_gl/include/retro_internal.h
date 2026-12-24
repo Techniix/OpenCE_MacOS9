@@ -151,6 +151,8 @@ P8 one); FALSE where there is none to be had (a cube or volume texture,
 a render target, out of memory): the stage is then left out */
 int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, struct retro_texture *result);
 void retro_textures_begin_frame(unsigned long frame);
+/* a texture was deleted: its name may be given again (retro_pixel.c) */
+void retro_pixel_texture_gone(RGLuint name);
 /* whether a texture's texels are a render target's (the device knows) */
 int retro_device_is_render_target(DWORD data);
 

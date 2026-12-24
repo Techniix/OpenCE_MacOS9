@@ -115,6 +115,9 @@ typedef void RGLvoid;
 #define RGL_RGB5 0x8050
 #define RGL_RGBA4 0x8056
 #define RGL_RGB5_A1 0x8057
+#define RGL_BGRA 0x80E1
+#define RGL_UNSIGNED_SHORT_4_4_4_4_REV 0x8365
+#define RGL_UNSIGNED_SHORT_1_5_5_5_REV 0x8366
 #define RGL_RGB8 0x8051
 #define RGL_RGBA8 0x8058
 
@@ -263,7 +266,14 @@ struct retro_gl_capabilities
 	int stencil_wrap;
 	int stencil_bits;
 	int depth_bits;
+	/* textures of 16 bits a texel can be given as such (OpenGL 1.2,
+	APPLE_packed_pixel, EXT_bgra) */
+	int packed_texels;
 };
+
+/* the card's memory for textures in bytes, as the window layer found it before
+the device starts; 0: not known */
+extern unsigned long retro_gl_texture_memory;
 
 /* the functions and the capabilities, on a page of their own that is made
 read-only once they are found (retro_gl_load): a stray write there (one

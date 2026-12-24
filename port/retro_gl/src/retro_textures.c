@@ -21,6 +21,7 @@ decoded here too (hud_hires_png_texture, as port/linux/src/hud_hires.c does).
 */
 
 #include "retro_internal.h"
+#include "port_config.h"
 #include "xgpu.h"
 #include "menu_files.h"
 
@@ -508,7 +509,7 @@ static unsigned long power_of_two_at_most(unsigned long value)
 card's largest: halved by averaging while it is twice that or more, else
 resampled (point sampled: a linear texture's odd sizes, the menus' art) */
 static unsigned char *texels_fit(const unsigned long *argb_texels, unsigned long width, unsigned long height,
-	unsigned long *fit_width, unsigned long *fit_height)
+	unsigned long most_texels, unsigned long *fit_width, unsigned long *fit_height)
 {
 	unsigned long maximum = (unsigned long)retro_gl_capabilities.maximum_texture_size;
 	unsigned long target_width = power_of_two_at_most(width), target_height = power_of_two_at_most(height);
@@ -523,6 +524,13 @@ static unsigned char *texels_fit(const unsigned long *argb_texels, unsigned long
 		target_width /= 2;
 	while (target_height > maximum)
 		target_height /= 2;
+	while (target_width * target_height > most_texels && target_width * target_height > 1)
+	{
+		if (target_width > 1)
+			target_width /= 2;
+		if (target_height > 1)
+			target_height /= 2;
+	}
 	rgba = malloc(target_width * target_height * 4);
 	if (!rgba)
 		return NULL;
@@ -590,6 +598,42 @@ static int alpha_kind(const unsigned char *rgba, unsigned long count)
 	return kind;
 }
 
+/* one level into the bound texture; as 16 bits a texel where the driver takes
+them, which it then neither converts nor keeps twice the size of (ATI's for
+Mac OS 9 converts a texture again each time it goes back to the card) */
+static void upload_level(RGLint level, RGLint internal, const unsigned char *rgba, unsigned long width,
+	unsigned long height)
+{
+	unsigned short *packed = retro_gl_capabilities.packed_texels ? malloc(width * height * 2) : NULL;
+	unsigned long index, count = width * height;
+
+	if (!packed)
+	{
+		RGL.rgl_glPixelStorei(RGL_UNPACK_ALIGNMENT, 1);
+		RGL.rgl_glTexImage2D(RGL_TEXTURE_2D, level, internal, (RGLsizei)width, (RGLsizei)height, 0, RGL_RGBA,
+			RGL_UNSIGNED_BYTE, rgba);
+		return;
+	}
+	if (internal == RGL_RGBA4)
+	{
+		for (index = 0; index < count; index++, rgba += 4)
+			packed[index] = (unsigned short)((rgba[3] >> 4) << 12 | (rgba[0] >> 4) << 8 | (rgba[1] >> 4) << 4 | rgba[2] >> 4);
+	}
+	else
+	{
+		unsigned short opaque = internal == RGL_RGB5 ? 0x8000 : 0;
+
+		for (index = 0; index < count; index++, rgba += 4)
+			packed[index] = (unsigned short)(opaque | (rgba[3] >> 7) << 15 | (rgba[0] >> 3) << 10 | (rgba[1] >> 3) << 5 |
+				rgba[2] >> 3);
+		internal = RGL_RGB5_A1;
+	}
+	RGL.rgl_glPixelStorei(RGL_UNPACK_ALIGNMENT, 2);
+	RGL.rgl_glTexImage2D(RGL_TEXTURE_2D, level, internal, (RGLsizei)width, (RGLsizei)height, 0, RGL_BGRA,
+		internal == RGL_RGBA4 ? RGL_UNSIGNED_SHORT_4_4_4_4_REV : RGL_UNSIGNED_SHORT_1_5_5_5_REV, packed);
+	free(packed);
+}
+
 /* uploads the RGBA texels (and, with mipmaps, levels made from them by
 averaging, which reuses the buffer) into the bound texture */
 static void upload_rgba(unsigned char *rgba, unsigned long width, unsigned long height, int mipmaps, int alpha)
@@ -597,9 +641,7 @@ static void upload_rgba(unsigned char *rgba, unsigned long width, unsigned long 
 	RGLint internal = alpha == 0 ? RGL_RGB5 : alpha == 1 ? RGL_RGB5_A1 : RGL_RGBA4;
 	RGLint level = 0;
 
-	RGL.rgl_glPixelStorei(RGL_UNPACK_ALIGNMENT, 1);
-	RGL.rgl_glTexImage2D(RGL_TEXTURE_2D, 0, internal, (RGLsizei)width, (RGLsizei)height, 0, RGL_RGBA,
-		RGL_UNSIGNED_BYTE, rgba);
+	upload_level(0, internal, rgba, width, height);
 	while (mipmaps && (width > 1 || height > 1))
 	{
 		unsigned long next_width = width > 1 ? width / 2 : 1, next_height = height > 1 ? height / 2 : 1;
@@ -622,8 +664,7 @@ static void upload_rgba(unsigned char *rgba, unsigned long width, unsigned long 
 		}
 		width = next_width;
 		height = next_height;
-		RGL.rgl_glTexImage2D(RGL_TEXTURE_2D, ++level, internal, (RGLsizei)width, (RGLsizei)height, 0, RGL_RGBA,
-			RGL_UNSIGNED_BYTE, rgba);
+		upload_level(++level, internal, rgba, width, height);
 	}
 }
 
@@ -640,6 +681,13 @@ struct texture_entry
 	unsigned long address, bytes;
 	unsigned long generation;
 	unsigned long last_used;
+	/* in video memory, with its mipmaps */
+	unsigned long video_bytes;
+	/* its texels, at the full size too; and the most it may have (0: all),
+	brought down when what one frame draws does not fit the card's memory: a
+	card that has to be sent its textures again every frame is many times
+	slower than one that draws some of them with half the texels each way */
+	unsigned long texels, full_texels, most_texels, made_with;
 	struct retro_texture texture;
 	/* nothing could be made of it (an unsupported kind): not tried again */
 	BOOL failed;
@@ -650,6 +698,8 @@ static unsigned long current_frame;
 static struct
 {
 	unsigned long uploads, upload_bytes, entries;
+	/* the video memory of what is drawn in this frame, and of all */
+	unsigned long frame_bytes, all_bytes;
 } statistics;
 
 static unsigned long bucket_index(DWORD data, DWORD format, DWORD size)
@@ -694,7 +744,9 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 		entry->failed = TRUE;
 		return;
 	}
-	rgba = texels_fit(argb_texels, description->width, description->height, &fit_width, &fit_height);
+	entry->made_with = entry->most_texels;
+	rgba = texels_fit(argb_texels, description->width, description->height, 
+		entry->most_texels ? entry->most_texels : ~0UL, &fit_width, &fit_height);
 	free(argb_texels);
 	if (!rgba)
 	{
@@ -710,6 +762,12 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 	upload_rgba(rgba, fit_width, fit_height, description->levels > 1, alpha);
 	free(rgba);
 	statistics.uploads++;
+	statistics.all_bytes -= entry->video_bytes;
+	entry->video_bytes = fit_width * fit_height * 2 * (description->levels > 1 ? 4 : 3) / 3;
+	statistics.all_bytes += entry->video_bytes;
+	entry->texels = fit_width * fit_height;
+	if (!entry->most_texels)
+		entry->full_texels = entry->texels;
 	statistics.upload_bytes += fit_width * fit_height * 2;
 }
 
@@ -718,6 +776,7 @@ int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, 
 	struct xgpu_texture_description description;
 	struct texture_entry *entry, **bucket;
 	unsigned long hash;
+	BOOL written;
 
 	if (!texture || !texture->Data)
 		return FALSE;
@@ -769,7 +828,10 @@ int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, 
 	if (entry->failed)
 		return FALSE;
 	/* made, or written since it was */
-	if (!entry->texture.name || memory_watch_generation(entry->address, entry->bytes) > entry->generation)
+	written = entry->texture.name && memory_watch_generation(entry->address, entry->bytes) > entry->generation;
+	if (written)
+		entry->most_texels = 0;
+	if (!entry->texture.name || written || entry->made_with != entry->most_texels)
 	{
 		entry_upload(entry, &description, palette);
 		if (entry->failed)
@@ -777,6 +839,8 @@ int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, 
 		memory_watch_protect(entry->address, entry->bytes);
 		entry->generation = memory_watch_generation(entry->address, entry->bytes);
 	}
+	if (entry->last_used != current_frame)
+		statistics.frame_bytes += entry->video_bytes;
 	entry->last_used = current_frame;
 	*result = entry->texture;
 	result->coordinate_scale[0] = description.linear ? 1.0f / (float)description.width : 1.0f;
@@ -784,11 +848,128 @@ int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, 
 	return TRUE;
 }
 
+/* the bytes of video memory for what a frame draws; 0: no limit known */
+static unsigned long budget(void)
+{
+	static unsigned long bytes = ~0UL;
+
+	if (bytes == ~0UL)
+	{
+		long wanted = config_integer("display.texture_memory");
+
+		bytes = wanted > 0 ? (unsigned long)wanted << 20 : wanted < 0 ? 0 : retro_gl_texture_memory;
+		platform_log("textures: %lu KB for a frame", bytes / 1024);
+	}
+	return bytes;
+}
+
+static unsigned long bytes_with(const struct texture_entry *entry, unsigned long most)
+{
+	unsigned long texels = entry->full_texels;
+
+	while (most && texels > most)
+		texels /= 4;
+	return texels * 2 * (entry->texture.has_mipmaps ? 4 : 3) / 3;
+}
+
+/* after a frame, before the next draws */
+static void budget_check(unsigned long frame)
+{
+	/* how many frames in a row were over it, or would fit with more */
+	static unsigned long over, under;
+	/* (textures nothing has drawn with for a while, by the thousand frames) */
+	unsigned long limit = budget(), index, total = 0, full = 0, smaller = 0;
+	struct texture_entry *entry, **link, *largest;
+
+	/* what was not drawn for long goes when much is kept: a level's textures
+	after the next level's are there */
+	if (frame % 64 == 0 && statistics.all_bytes > (limit && limit < 32UL << 20 ? 32UL << 20 : limit ? limit : 48UL << 20))
+	{
+		for (index = 0; index < CACHE_BUCKET_COUNT; index++)
+		{
+			for (link = &buckets[index]; (entry = *link) != NULL;)
+			{
+				if (frame - entry->last_used < 1200 || entry->last_used > frame)
+				{
+					link = &entry->next;
+					continue;
+				}
+				*link = entry->next;
+				if (entry->texture.name)
+				{
+					RGL.rgl_glDeleteTextures(1, &entry->texture.name);
+					retro_pixel_texture_gone(entry->texture.name);
+				}
+				statistics.all_bytes -= entry->video_bytes;
+				statistics.entries--;
+				free(entry);
+			}
+		}
+	}
+	if (!limit)
+		return;
+	over = statistics.frame_bytes > limit ? over + 1 : 0;
+	under = statistics.frame_bytes < limit / 2 ? under + 1 : 0;
+	if (over < 2 && under < 600)
+		return;
+	for (index = 0; index < CACHE_BUCKET_COUNT; index++)
+	{
+		for (entry = buckets[index]; entry; entry = entry->next)
+		{
+			if (entry->last_used != frame - 1)
+				continue;
+			total += bytes_with(entry, entry->most_texels);
+			full += bytes_with(entry, 0);
+		}
+	}
+	if (over)
+	{
+		/* the largest that this frame drew, one at a time, until it fits */
+		while (total > limit - limit / 8)
+		{
+			unsigned long most = 0;
+
+			largest = NULL;
+			for (index = 0; index < CACHE_BUCKET_COUNT; index++)
+			{
+				for (entry = buckets[index]; entry; entry = entry->next)
+				{
+					if (entry->last_used == frame - 1 && bytes_with(entry, entry->most_texels) > most)
+					{
+						most = bytes_with(entry, entry->most_texels);
+						largest = entry;
+					}
+				}
+			}
+			if (!largest || most < 4096)
+				break;
+			largest->most_texels = (largest->most_texels ? largest->most_texels : largest->full_texels) / 4;
+			total -= most - bytes_with(largest, largest->most_texels);
+			smaller++;
+		}
+		platform_log("textures: a frame's take %lu KB of %lu: %lu made smaller", statistics.frame_bytes / 1024,
+			limit / 1024, smaller);
+	}
+	else if (full > total && full <= limit - limit / 4)
+	{
+		for (index = 0; index < CACHE_BUCKET_COUNT; index++)
+			for (entry = buckets[index]; entry; entry = entry->next)
+				if (entry->last_used == frame - 1)
+					entry->most_texels = 0;
+	}
+	over = under = 0;
+}
+
 void retro_textures_begin_frame(unsigned long frame)
 {
 	static unsigned long logged_at;
 
 	current_frame = frame;
+	budget_check(frame);
+	if (frame % 500 == 0)
+		platform_log("textures: %lu KB drawn in a frame, of %lu KB", statistics.frame_bytes / 1024,
+			statistics.all_bytes / 1024);
+	statistics.frame_bytes = 0;
 	if (statistics.uploads && frame - logged_at >= 600)
 	{
 		platform_log("textures: %lu kept, %lu uploads (%lu KB) in the last %lu frames", statistics.entries,
@@ -945,7 +1126,7 @@ unsigned int hud_hires_png_texture(const void *png, unsigned long size, unsigned
 			pixels[index * 4 + 2]);
 	}
 	free(pixels);
-	rgba = texels_fit(argb_texels, width, height, &fit_width, &fit_height);
+	rgba = texels_fit(argb_texels, width, height, ~0UL, &fit_width, &fit_height);
 	free(argb_texels);
 	if (!rgba)
 		return 0;
