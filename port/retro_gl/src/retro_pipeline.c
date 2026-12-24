@@ -152,6 +152,8 @@ struct pipeline
 	/* the PowerPC code, or NULL */
 	void *code;
 	unsigned long code_generation;
+	/* when it last ran, in runs of any (pipelines_clear) */
+	unsigned long used;
 	/* too large: the plain forms do it */
 	BOOL failed;
 };
@@ -167,6 +169,7 @@ static struct
 
 static struct pipeline *buckets[PIPELINE_BUCKETS];
 static unsigned long pipeline_count;
+static unsigned long pipeline_runs;
 
 /* ---------- building it */
 
@@ -1114,6 +1117,40 @@ static struct pipeline *pipeline_build(const struct pipeline_key *key, const uns
 	return pipeline;
 }
 
+/* room for more: those go that have not run for a while (some hundred
+frames; another level's, mostly), or all if that is few of them */
+static void pipelines_clear(void)
+{
+	unsigned long age = 30000, before = pipeline_count;
+	int index;
+
+	for (;;)
+	{
+		for (index = 0; index < PIPELINE_BUCKETS; index++)
+		{
+			struct pipeline **link = &buckets[index], *pipeline;
+
+			while ((pipeline = *link) != NULL)
+			{
+				if (age && pipeline_runs - pipeline->used < age)
+				{
+					link = &pipeline->next;
+					continue;
+				}
+				*link = pipeline->next;
+				free(pipeline->uniform_operations);
+				free(pipeline->operations);
+				free(pipeline);
+				pipeline_count--;
+			}
+		}
+		if (!age || pipeline_count <= MAXIMUM_PIPELINES * 3 / 4)
+			break;
+		age = 0;
+	}
+	platform_log("vertex pipelines: %lu of %lu kept", pipeline_count, before);
+}
+
 /* ---------- running it */
 
 static float shader_constants[SHADER_CONSTANT_COUNT * 4];
@@ -2035,7 +2072,7 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 			constants_read(program, &last[at].read);
 		}
 		memset(&zero_constants, 0, sizeof(zero_constants));
-		for (word = 0; word < RETRO_CONSTANT_COUNT / 8 && pipeline_count < MAXIMUM_PIPELINES / 2; word++)
+		for (word = 0; word < RETRO_CONSTANT_COUNT / 8; word++)
 		{
 			unsigned long bits = last[at].read.bits[word], zeros = 0;
 			int bit;
@@ -2066,7 +2103,9 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 			break;
 	if (!pipeline)
 	{
-		if (pipeline_count >= MAXIMUM_PIPELINES || !(pipeline = pipeline_build(&key, draw->strides)))
+		if (pipeline_count >= MAXIMUM_PIPELINES)
+			pipelines_clear();
+		if (!(pipeline = pipeline_build(&key, draw->strides)))
 			return NULL;
 		pipeline->next = *bucket;
 		*bucket = pipeline;
@@ -2074,6 +2113,7 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 		if (pipeline_count % 32 == 0)
 			platform_log("vertex pipelines: %lu", pipeline_count);
 	}
+	pipeline->used = ++pipeline_runs;
 	if (pipeline->failed)
 		return NULL;
 
