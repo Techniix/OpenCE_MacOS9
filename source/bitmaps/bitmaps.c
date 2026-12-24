@@ -1125,6 +1125,9 @@ pixel32 bitmap_2d_get_pixel(
 			short block_x = x / 4;
 			short block_y = y / 4;
 			byte *block_address = (byte *)mipmap_address + (block_y * width / 4 + block_x) * bytes_per_block;
+#ifdef HALO_BIG_ENDIAN
+			byte block[16];
+#endif
 
 			x &= 3;
 			y &= 3;
@@ -1158,6 +1161,25 @@ pixel32 bitmap_2d_get_pixel(
 					fast_ftol((real)height * point->y - 0.5f) % height,
 					lod));
 
+#ifdef HALO_BIG_ENDIAN
+			/* port: texels are little-endian (halo_byte_order.h) */
+			memcpy(block, block_address, bytes_per_block);
+			block_address = block;
+			if (bitmap->format == _bitmap_format_dxt3)
+			{
+				short row;
+
+				for (row = 0; row < 4; row++)
+					((word *)block)[row] = HALO_TEXEL_SHORT(((word *)block)[row]);
+			}
+			{
+				struct s3tc_block_rgb *rgb = (struct s3tc_block_rgb *)(block + bytes_per_block - sizeof(*rgb));
+
+				rgb->color0 = HALO_TEXEL_SHORT(rgb->color0);
+				rgb->color1 = HALO_TEXEL_SHORT(rgb->color1);
+				rgb->bitmap = HALO_TEXEL_LONG(rgb->bitmap);
+			}
+#endif
 			switch (bitmap->format)
 			{
 			case _bitmap_format_dxt1:
@@ -1194,7 +1216,7 @@ pixel32 bitmap_2d_get_pixel(
 				break;
 			}
 
-			return pixel;
+			return HALO_TEXEL_LONG(pixel);
 		}
 
 		if (TEST_FLAG(bitmap->flags, _bitmap_swizzled_bit))
