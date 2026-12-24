@@ -264,6 +264,9 @@ symbols in this file:
 #include "networking/network_server_manager_internal.h"
 #include "networking/network_server_message_handler.h"
 #include "text/unicode.h"
+#ifdef HALO_BIG_ENDIAN
+#include "net_order.h" /* port: port/macos9/src/net_order.c */
+#endif
 /* system_milliseconds(), for the settings update interval */
 #include "cseries/cseries_windows.h"
 
@@ -793,6 +796,25 @@ boolean network_game_server_send_message_to_client_machine(
 	return network_game_server_write(connection, buffer, size, NULL, 1);
 }
 
+/* the game's settings as they go on the wire: port/macos9/src/net_order.c */
+static void const *network_game_server_settings_to_send(
+	void const *game,
+	long game_size)
+{
+#ifdef HALO_BIG_ENDIAN
+	static struct network_game turned;
+
+	if (game_size == sizeof(turned))
+	{
+		csmemcpy(&turned, game, sizeof(turned));
+		net_order_game(&turned, TRUE);
+		return &turned;
+	}
+#endif
+	(void)game_size;
+	return game;
+}
+
 boolean network_game_server_send_game_settings_to_client_machine(
 	struct network_game_server *server,
 	struct network_game_server_client_machine *machine,
@@ -802,6 +824,7 @@ boolean network_game_server_send_game_settings_to_client_machine(
 	struct message_server_game_settings_update message;
 	long offset;
 
+	game = network_game_server_settings_to_send(game, game_size);
 	for (offset = 0; offset < game_size; offset += sizeof(message.data))
 	{
 		void *encoded_message;
@@ -907,6 +930,10 @@ boolean network_distributed_server_send_to_machine(
 		address = network_distributed_return_addresses[machine_index].address;
 	}
 	csmemcpy(buffer, message, size);
+#ifdef HALO_BIG_ENDIAN
+	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	net_order_message(buffer, size, TRUE);
+#endif
 	return network_game_server_write(network_game_server_get_connection(server), buffer, size, &address, 0);
 }
 
@@ -933,6 +960,10 @@ boolean network_distributed_server_send_to_machine_reliably(
 	if (!connection || !network_connection_active(connection))
 		return FALSE;
 	csmemcpy(buffer, message, size);
+#ifdef HALO_BIG_ENDIAN
+	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	net_order_message(buffer, size, TRUE);
+#endif
 	return network_game_server_write(connection, buffer, size, NULL, 1);
 }
 
@@ -962,6 +993,10 @@ boolean network_distributed_server_send_to_all_reliably(
 			if (connection && network_connection_active(connection) && size <= sizeof(buffer))
 			{
 				csmemcpy(buffer, message, size);
+#ifdef HALO_BIG_ENDIAN
+				/* (to the order of the wire: port/macos9/src/net_order.c) */
+				net_order_message(buffer, size, TRUE);
+#endif
 				result &= network_game_server_write(connection, buffer, size, NULL, 1);
 			}
 		}
@@ -1093,6 +1128,7 @@ boolean network_game_server_send_game_settings_to_all_machines(
 	/* every piece goes out even if one fails for a machine: the others
 	would otherwise keep the old settings (a machine whose connection failed
 	is closed, and is skipped when the update is sent again) */
+	game = network_game_server_settings_to_send(game, game_size);
 	for (offset = 0; offset < game_size; offset += sizeof(message.data))
 	{
 		void *encoded_message;
@@ -1391,6 +1427,10 @@ boolean network_game_server_handle_client_message(
 				break;
 
 			case _message_type_data:
+#ifdef HALO_BIG_ENDIAN
+				/* (from the order of the wire) */
+				net_order_message(message, message_buffer_size, FALSE);
+#endif
 				/* the distributed netcode's messages (port/linux/NETCODE.md) */
 				/* (port: voice chat's from any machine that joined, in the
 				lobby too: network_voice.c) */
@@ -1629,6 +1669,10 @@ boolean network_game_server_handle_datagram(
 			break;
 
 			case _message_type_data:
+#ifdef HALO_BIG_ENDIAN
+				/* (from the order of the wire) */
+				net_order_message(message, datagram_size, FALSE);
+#endif
 				/* the distributed netcode's messages (port/linux/NETCODE.md) */
 				/* (port: voice chat's from any machine that joined, in the
 				lobby too, its key checked: network_voice.c) */
@@ -1832,6 +1876,10 @@ static boolean network_game_server_handle_message_client_broadcast_game_search(
 			}
 
 			network_game_generate_join_game_token(advertisement.join_game_token);
+#ifdef HALO_BIG_ENDIAN
+			/* (to the order of the wire) */
+			net_order_advertisement(&advertisement);
+#endif
 			reply = create_network_game_message(
 				_message_server_game_advertise,
 				&advertisement,

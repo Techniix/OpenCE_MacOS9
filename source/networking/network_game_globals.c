@@ -111,6 +111,9 @@ symbols in this file:
 #include "network_game_manager.h"
 #include "network_game_globals.h"
 #include "network_server_manager_internal.h"
+#ifdef HALO_BIG_ENDIAN
+#include "net_order.h" /* port: port/macos9/src/net_order.c */
+#endif
 
 /* ---------- constants */
 
@@ -272,6 +275,10 @@ boolean network_distributed_client_send(
 		return FALSE;
 	/* (the write swaps the header in place) */
 	csmemcpy(buffer, message, size);
+#ifdef HALO_BIG_ENDIAN
+	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	net_order_message(buffer, size, TRUE);
+#endif
 	/* (no address: the client's datagram socket is connected to the host,
 	network_connection_connect, and sends there) */
 	return network_game_client_write(network_game_client_get_connection(global_network_game_client),
@@ -289,6 +296,10 @@ boolean network_distributed_client_send_reliably(
 		return FALSE;
 	/* (the write swaps the header in place) */
 	csmemcpy(buffer, message, size);
+#ifdef HALO_BIG_ENDIAN
+	/* (to the order of the wire: port/macos9/src/net_order.c) */
+	net_order_message(buffer, size, TRUE);
+#endif
 	return network_game_client_write(network_game_client_get_connection(global_network_game_client),
 		(message_header *)buffer, size, NULL, 1);
 }

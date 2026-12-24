@@ -35,6 +35,12 @@ socket connected to that address is the page's WebSocket to the URL. Its
 tunnel goes over WebRTC (web_p2p.c): what arrives is handed to its socket
 here (web_net_inject).
 
+Built with WEB_NET_MACHINE it is another system's: a program whose machine is
+on a network of its own (port/macos9/src/net_ot.c, Open Transport's), which
+takes the frames for the other machines and hands over theirs, looks at the
+network whenever the game looks at its sockets, and is told of the ports the
+sockets have.
+
 The rest of posix.h's network half, which a browser has no use for, answers
 "none" here: the command line's (but for what the page started the game
 with), the desktop's link handler, Discord.
@@ -51,6 +57,10 @@ with), the desktop's link handler, Discord.
 
 #include "posix.h"
 #include "../../include/halo_byte_order.h"
+
+#ifdef WEB_NET_MACHINE
+#include "../../macos9/src/net_ot.h"
+#endif
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -93,16 +103,28 @@ with), the desktop's link handler, Discord.
 own network; the network's broadcast addresses */
 #define LOOPBACK_ADDRESS HALO_NETWORK_LONG(0x7f000001u)
 #define DEFAULT_LOCAL_ADDRESS HALO_NETWORK_LONG(0x0a000001u)
+#ifdef WEB_NET_MACHINE
+#define NETWORK_BROADCAST web_net_machine_broadcast()
+#else
 #define NETWORK_BROADCAST HALO_NETWORK_LONG(0x0affffffu)
+#endif
 #define LIMITED_BROADCAST 0xffffffffu
+#ifdef WEB_NET_MACHINE
+#define IS_NETWORK(ip) ((ip) && (HALO_NETWORK_LONG(ip) >> 24) != 127u && !IS_WEBSOCKET_ADDRESS(ip))
+#else
 #define IS_NETWORK(ip) ((HALO_NETWORK_LONG(ip) >> 24) == 10u)
+#endif
 
 /* descriptors apart from the file system's */
 #define SOCKET_BASE 0x4000
 #define MAXIMUM_SOCKETS 256
 #define MAXIMUM_QUEUED_DATAGRAMS 256
 #define MAXIMUM_DATAGRAM 65507
+#ifdef WEB_NET_MACHINE
+#define STREAM_CAPACITY (128 * 1024)
+#else
 #define STREAM_CAPACITY (512 * 1024)
+#endif
 #define MAXIMUM_BACKLOG 16
 #define FIRST_EPHEMERAL_PORT 49152
 
@@ -254,6 +276,12 @@ static unsigned int parse_ipv4(const char *text)
 the page sets: port/web/site/net.js), in 10.0.0.0/8, else 10.0.0.1 */
 static unsigned int local_address(void)
 {
+#ifdef WEB_NET_MACHINE
+	/* (it may have none yet) */
+	unsigned int address = web_net_machine_address();
+
+	return address ? address : DEFAULT_LOCAL_ADDRESS;
+#else
 	if (!local_address_value)
 	{
 		unsigned int address = parse_ipv4(getenv("HALO_WEB_ADDRESS"));
@@ -261,6 +289,7 @@ static unsigned int local_address(void)
 		local_address_value = IS_NETWORK(address) && address != NETWORK_BROADCAST ? address : DEFAULT_LOCAL_ADDRESS;
 	}
 	return local_address_value;
+#endif
 }
 
 static int is_local(unsigned int ip)
@@ -335,6 +364,27 @@ static void bind_implicitly(struct web_socket *socket)
 	socket->bound = 1;
 }
 
+/* (under net_lock) the machine's network is told of a port of a socket here
+it is to receive at; the loopback's are not its */
+static void machine_port(const struct web_socket *socket, int open)
+{
+#ifdef WEB_NET_MACHINE
+	if (socket->local.ip != LOOPBACK_ADDRESS)
+		web_net_machine_port(socket->type == TYPE_STREAM, socket->local.port, open);
+#else
+	(void)socket;
+	(void)open;
+#endif
+}
+
+/* what came from the machine's network, taken (without net_lock) */
+static void machine_poll(void)
+{
+#ifdef WEB_NET_MACHINE
+	web_net_machine_poll();
+#endif
+}
+
 static void datagrams_free(struct web_socket *socket)
 {
 	while (socket->first)
@@ -396,6 +446,8 @@ static void socket_release(int index)
 	int pending;
 
 	datagrams_free(socket);
+	if (socket->bound && (socket->type == TYPE_DATAGRAM || socket->state == _socket_listening))
+		machine_port(socket, 0);
 	if (socket->is_websocket)
 		web_js_websocket_close(index, socket->connection);
 	if (socket->state == _socket_connected && socket->is_remote && !socket->remote_closed)
@@ -507,6 +559,8 @@ int posix_socket_bind(int descriptor, const void *address, int address_length)
 	wanted.family = FAMILY_INET;
 	socket->local = wanted;
 	socket->bound = 1;
+	if (socket->type == TYPE_DATAGRAM)
+		machine_port(socket, 1);
 	pthread_mutex_unlock(&net_lock);
 	return succeed(0);
 }
@@ -524,6 +578,7 @@ int posix_socket_listen(int descriptor, int backlog)
 	}
 	bind_implicitly(socket);
 	socket->state = _socket_listening;
+	machine_port(socket, 1);
 	socket->backlog = backlog < 1 ? 1 : backlog > MAXIMUM_BACKLOG ? MAXIMUM_BACKLOG : backlog;
 	pthread_mutex_unlock(&net_lock);
 	return succeed(0);
@@ -691,6 +746,34 @@ int posix_socket_connect(int descriptor, const void *address, int address_length
 0 once it has passed */
 static int wait_changed(const struct timespec *deadline)
 {
+#ifdef WEB_NET_MACHINE
+	/* (what comes from the machine's network does not signal: it is looked
+	for, a few times a frame) */
+	struct timespec now;
+
+	clock_gettime(CLOCK_REALTIME, &now);
+	if (deadline && (now.tv_sec > deadline->tv_sec ||
+		(now.tv_sec == deadline->tv_sec && now.tv_nsec >= deadline->tv_nsec)))
+	{
+		return 0;
+	}
+	now.tv_nsec += 5000000L;
+	if (now.tv_nsec >= 1000000000L)
+	{
+		now.tv_nsec -= 1000000000L;
+		now.tv_sec++;
+	}
+	if (deadline && (now.tv_sec > deadline->tv_sec ||
+		(now.tv_sec == deadline->tv_sec && now.tv_nsec > deadline->tv_nsec)))
+	{
+		now = *deadline;
+	}
+	pthread_cond_timedwait(&net_changed, &net_lock, &now);
+	pthread_mutex_unlock(&net_lock);
+	machine_poll();
+	pthread_mutex_lock(&net_lock);
+	return 1;
+#endif
 	if (!deadline)
 	{
 		pthread_cond_wait(&net_changed, &net_lock);
@@ -713,6 +796,7 @@ int posix_socket_accept(int descriptor, void *address, int *address_length)
 	struct web_socket *socket;
 	int accepted;
 
+	machine_poll();
 	pthread_mutex_lock(&net_lock);
 	for (;;)
 	{
@@ -959,6 +1043,7 @@ static int receive(int descriptor, void *buffer, int length, int flags, void *ad
 
 	if (length < 0 || (length && !buffer))
 		return fail(WSAEFAULT);
+	machine_poll();
 	pthread_mutex_lock(&net_lock);
 	for (;;)
 	{
@@ -1253,6 +1338,7 @@ int posix_socket_select(int *read, int *read_count, int *write, int *write_count
 			deadline.tv_nsec -= 1000000000L;
 		}
 	}
+	machine_poll();
 	pthread_mutex_lock(&net_lock);
 	for (;;)
 	{
@@ -1410,6 +1496,23 @@ EMSCRIPTEN_KEEPALIVE void web_net_receive(unsigned int from, int reliable, const
 	pthread_cond_broadcast(&net_changed);
 	pthread_mutex_unlock(&net_lock);
 }
+
+#ifdef WEB_NET_MACHINE
+/* the bytes a remote stream's socket has room for (one that has none any
+more takes them all, and drops them) */
+unsigned int web_net_stream_room(unsigned int from, unsigned int connection, int sender_opened)
+{
+	struct web_socket *socket;
+	unsigned int room = STREAM_CAPACITY;
+
+	pthread_mutex_lock(&net_lock);
+	socket = remote_stream(from, connection, sender_opened);
+	if (socket && !socket->remote_closed && !socket->receive_shut)
+		room = STREAM_CAPACITY - socket->byte_count;
+	pthread_mutex_unlock(&net_lock);
+	return room;
+}
+#endif
 
 /* the page lost the browser at address (it left the room, or its
 connection failed): its streams end */

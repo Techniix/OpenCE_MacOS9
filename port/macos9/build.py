@@ -122,7 +122,9 @@ def jobs():
     host = [*MAC_FLAGS, "-O2", "-std=gnu11", "-Iport/macos9/include/posix", "-Iport/retro_sdl/include", "-Iport/linux/src"]
     for pattern in MAC_SOURCES:
         for source in Path(".").glob(pattern):
-            units[str(source)] = platform if source.name in ("memory_watch.c", "absent.c") else host
+            units[str(source)] = platform if source.name in ("memory_watch.c", "absent.c") else \
+                units["port/linux/game/network_chat.c"] if source.name == "net_order.c" else \
+                [*host, "-DWEB_NET_MACHINE"] if source.name == "web_net.c" else host
     return [(source, [*arguments, f"-I{sdl}"]) for source, arguments in sorted(units.items())]
 
 

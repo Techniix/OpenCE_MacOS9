@@ -82,7 +82,7 @@ def translate(target, arguments):
             prefix = MAC_PREFIX
             if "-DHALO_LINUX_PLATFORM_LAYER" in arguments:
                 prefix = "port/macos9/include/halo_macos9_platform_prefix.h"
-            out += [prefix, "-Iport/macos9/include/posix", "-D_itoa=halo_itoa", "-D_itow=halo_itow"]
+            out += [prefix, "-Iport/macos9/include/posix", "-Iport/macos9/include", "-D_itoa=halo_itoa", "-D_itow=halo_itow"]
         else:
             out.append(argument.replace("build/linux/", f"{BENCH}/{target}/")
                        if target == "ppc" and "semantics" in argument else argument)
@@ -96,7 +96,7 @@ def semantics(target):
                                "port/include/xdk", "--output", str(BENCH / target / f"{name}_msvc_semantics.h")])
 
 
-def build(target, release, jobs, retro=False):
+def build(target, release, jobs, retro=False, net=False):
     folder = BENCH / target
     folder.mkdir(parents=True, exist_ok=True)
     include, library = sdl(target)
@@ -113,11 +113,14 @@ def build(target, release, jobs, retro=False):
         # and its threads, which give way to each other
         units["port/macos9/src/threads.c"] = ["-O2", "-D_GNU_SOURCE", "-Iport/macos9/include/posix"]
         units["port/macos9/src/memory_watch.c"] = units.pop("port/linux/src/memory_watch.c")
-        # and the sockets of a machine alone: a local game's
-        units["port/macos9/src/net_alone.c"] = ["-O2"]
-        units["port/web/src/web_net.c"] = ["-O2", "-std=gnu11", "-D_GNU_SOURCE", "-Iport/macos9/include/posix",
-                                           "-Iport/linux/src"]
-        del units["port/linux/src/posix_net.c"]
+        units["port/macos9/src/net_order.c"] = units["port/linux/game/network_test.c"]
+        # and the sockets of a machine alone: a local game's (or this
+        # machine's own, to play with another build)
+        if not net:
+            units["port/macos9/src/net_ot.c"] = ["-O2"]
+            units["port/web/src/web_net.c"] = ["-O2", "-std=gnu11", "-D_GNU_SOURCE", "-Iport/macos9/include/posix",
+                                               "-Iport/linux/src", "-DWEB_NET_MACHINE"]
+            del units["port/linux/src/posix_net.c"]
         # (graphics drivers' files: it finds glibc's open with dlsym, which a
         # static program has not)
         del units["port/linux/src/posix_trace_marker.c"]
@@ -162,7 +165,7 @@ def build(target, release, jobs, retro=False):
         print(f"{source}:", "\n".join(line for line in errors.splitlines() if "error" in line)[:600])
     if failed:
         return 1
-    program = folder / ("halo-retro" if retro else "halo" if not release else "halo-release")
+    program = folder / ("halo-net" if net and target == "ppc" else "halo-retro" if retro else "halo" if not release else "halo-release")
     compiler = COMPILERS[target][:3] if target == "x86" else COMPILERS[target]
     listing = objects / f"{program.name}.txt"
     listing.write_text("\n".join(json.dumps(output) for *_, output in results))
@@ -187,10 +190,12 @@ def main():
     parser.add_argument("--release", action="store_true", help="without the game's assertions")
     parser.add_argument("--retro", action="store_true",
                         help="with the OpenGL 1.1 renderer, written down (gl_recorder.c, gl_replay.c): halo-retro")
+    parser.add_argument("--net", action="store_true",
+                        help="with this machine's sockets, for games between builds (ppc's is halo-net)")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count())
     args = parser.parse_args()
     os.chdir(ROOT)
-    return max(build(target, args.release, args.jobs, args.retro) for target in args.targets)
+    return max(build(target, args.release, args.jobs, args.retro, args.net) for target in args.targets)
 
 
 if __name__ == "__main__":

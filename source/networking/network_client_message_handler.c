@@ -200,6 +200,9 @@ symbols in this file:
 #include "networking/network_client_message_handler.h"
 #include "networking/network_game_manager.h"
 #include "networking/network_messages.h"
+#ifdef HALO_BIG_ENDIAN
+#include "net_order.h" /* port: port/macos9/src/net_order.c */
+#endif
 
 /* port/linux/game/network_distributed.c's */
 void network_distributed_handle_message(long machine_index, word const *message, word size);
@@ -711,6 +714,10 @@ boolean network_game_client_handle_message(
 				break;
 
 			case _message_type_data:
+#ifdef HALO_BIG_ENDIAN
+				/* (from the order of the wire) */
+				net_order_message(message, message_size, FALSE);
+#endif
 				/* the distributed netcode's messages (port/linux/NETCODE.md),
 				the host's alone: over its connection, or datagrams from its
 				address */
@@ -793,6 +800,10 @@ static boolean network_game_client_handle_message_server_game_advertise(
 			&packet_version,
 			_network_game_packet_class_advertisement))
 		{
+#ifdef HALO_BIG_ENDIAN
+			/* (from the order of the wire) */
+			net_order_advertisement(&advertisement);
+#endif
 			if (transport_is_nonce(&advertisement, TRANSPORT_NONCE_LENGTH))
 			{
 				network_game_client_new_advertised_game(client, &advertisement);
@@ -986,6 +997,10 @@ static boolean network_game_client_receive_game_settings_piece(
 			if (network_game_client_settings_staging_size == piece->total_size)
 			{
 				network_game_client_settings_staging_size = 0;
+#ifdef HALO_BIG_ENDIAN
+				/* (from the order of the wire) */
+				net_order_game(&network_game_client_settings_staging, FALSE);
+#endif
 				result = network_game_client_game_settings_updated(client, &network_game_client_settings_staging);
 				if (!result)
 				{
