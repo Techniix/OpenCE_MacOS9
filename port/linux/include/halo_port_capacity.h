@@ -26,13 +26,23 @@ there too (cache_files.c, port/linux/game/tag_relocate.c). The base is a
 multiple of the window's size (port/linux/src/platform.h), so that a
 physical address and the base can be or'ed. */
 
+#ifdef HALO_MACOS9
+/* Mac OS 9 has one address space for every program and gives memory where it
+has it: the base is found as the program starts (port/macos9/src/window.c),
+on a boundary of a page only, so physical addresses are added to it */
+extern unsigned long halo_port_window_base;
+#define HALO_PORT_WINDOW_BASE halo_port_window_base
+#define HALO_PORT_WINDOW_RELOCATED 1
+#endif
 #ifndef HALO_PORT_WINDOW_BASE
 #define HALO_PORT_WINDOW_BASE 0x80000000UL
 #endif
 /* where the tag cache is, and where maps are linked to */
 #define HALO_PORT_TAG_CACHE_LINK_ADDRESS 0x803A6000UL
 #define HALO_PORT_TAG_CACHE_BASE_ADDRESS (HALO_PORT_WINDOW_BASE + 0x003A6000UL)
+#ifndef HALO_PORT_WINDOW_RELOCATED
 #define HALO_PORT_WINDOW_RELOCATED (HALO_PORT_WINDOW_BASE != 0x80000000UL)
+#endif
 
 /* ---------- game state
 
@@ -65,7 +75,7 @@ measurement). The desktop builds' cache is 256 MB, half their 512 MB memory
 window (port/linux/src/platform.h), whose pages are backed as they are used.
 Android's window is 128 MB, as the web build's, and its cache the Xbox's. */
 
-#if defined(HALO_ARM64_GUEST) || defined(HALO_WEB)
+#if defined(HALO_ARM64_GUEST) || defined(HALO_WEB) || defined(HALO_MACOS9)
 #define HALO_PORT_TEXTURE_CACHE_PAGE_COUNT 0x580 /* (0x580) */
 #else
 #define HALO_PORT_TEXTURE_CACHE_PAGE_COUNT 0x4000 /* (0x580) */
@@ -82,7 +92,7 @@ campaign map's dialogue and music did, "SOUND CACHE BLOWN" in debug.txt).
 The desktop builds' cache is 16 MB; Android's and the web build's windows keep
 the Xbox's. */
 
-#if defined(HALO_ARM64_GUEST) || defined(HALO_WEB)
+#if defined(HALO_ARM64_GUEST) || defined(HALO_WEB) || defined(HALO_MACOS9)
 #define HALO_PORT_SOUND_CACHE_SIZE 0x400000 /* (0x400000) */
 #else
 #define HALO_PORT_SOUND_CACHE_SIZE 0x1000000 /* (0x400000) */
@@ -100,7 +110,7 @@ outside the game state, and nothing of them reaches the network, so
 machines with other limits still play the same game. Android's and the web
 build's keep the Xbox's. (The transparent geometry groups: below.) */
 
-#if defined(HALO_ARM64_GUEST) || defined(HALO_WEB)
+#if defined(HALO_ARM64_GUEST) || defined(HALO_WEB) || defined(HALO_MACOS9)
 #define HALO_PORT_MAXIMUM_RENDERED_PARTICLE_GROUPS 512 /* (512) */
 #define HALO_PORT_MAXIMUM_RENDERED_LIGHTS 128 /* (128) */
 #else

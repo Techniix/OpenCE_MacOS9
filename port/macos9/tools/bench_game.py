@@ -102,6 +102,9 @@ def build(target, release, jobs):
     units["port/macos9/tools/state_trace.c"] = units["port/linux/game/network_test.c"]
     if target == "ppc":
         units["port/macos9/src/msvc_gcc.c"] = ["-O2"]
+        # the Mac's memory: a window anywhere, and pages it can not protect
+        units["port/macos9/src/window.c"] = ["-O2"]
+        units["port/macos9/src/memory_watch.c"] = units.pop("port/linux/src/memory_watch.c")
         # (graphics drivers' files: it finds glibc's open with dlsym, which a
         # static program has not)
         del units["port/linux/src/posix_trace_marker.c"]

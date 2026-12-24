@@ -149,7 +149,11 @@ physical/virtual arithmetic the game and Direct3D rely on keeps working. A
 build may move the window (HALO_PORT_WINDOW_BASE, halo_port_capacity.h). */
 
 #define PLATFORM_CONTIGUOUS_BASE HALO_PORT_WINDOW_BASE
-#if defined(HALO_ARM64_GUEST) || defined(HALO_WEB)
+#ifdef HALO_MACOS9
+/* what the fixed blocks (to 0x02E00000), the texture and sound caches and
+the game's own textures and vertices take, all of it real memory */
+#define PLATFORM_CONTIGUOUS_SIZE 0x05800000UL
+#elif defined(HALO_ARM64_GUEST) || defined(HALO_WEB)
 /* 128 MB, a development kit's: Android's guest image is linked just above
 the window (port/android/include/halo_android_abi.h), and the web build's
 WebAssembly memory ends with it (tools/web_build.py) */
@@ -162,17 +166,34 @@ same size. */
 #define PLATFORM_CONTIGUOUS_SIZE 0x20000000UL
 #endif
 #define PLATFORM_ANY_PHYSICAL_ADDRESS 0xffffffffUL
+#ifndef HALO_MACOS9
 /* (physical addresses are or'ed onto the base) */
 typedef char verify_platform_contiguous_base_aligned[
 	(PLATFORM_CONTIGUOUS_BASE & (PLATFORM_CONTIGUOUS_SIZE - 1)) == 0 ? 1 : -1];
+#endif
 
 /* returns NULL on failure; physical_address places the block exactly */
 void *platform_contiguous_alloc(unsigned long size, unsigned long alignment,
 	unsigned long physical_address, DWORD protect);
 void platform_contiguous_free(void *address);
 BOOL platform_is_contiguous(const void *address);
+#ifdef HALO_MACOS9
+/* (either way, an address that is the other kind already stays as it is, as
+with the others' or and and) */
+static __inline__ void *platform_physical_to_virtual(unsigned long address)
+{
+	return (void *)(address < PLATFORM_CONTIGUOUS_SIZE ? address + PLATFORM_CONTIGUOUS_BASE : address);
+}
+static __inline__ unsigned long platform_virtual_to_physical(unsigned long address)
+{
+	return address >= PLATFORM_CONTIGUOUS_BASE ? address - PLATFORM_CONTIGUOUS_BASE : address;
+}
+#define PLATFORM_PHYSICAL_TO_VIRTUAL(physical) platform_physical_to_virtual((unsigned long)(physical))
+#define PLATFORM_VIRTUAL_TO_PHYSICAL(address) platform_virtual_to_physical((unsigned long)(address))
+#else
 #define PLATFORM_PHYSICAL_TO_VIRTUAL(physical) ((void *)((unsigned long)(physical) | PLATFORM_CONTIGUOUS_BASE))
 #define PLATFORM_VIRTUAL_TO_PHYSICAL(address) ((unsigned long)(address) & ~PLATFORM_CONTIGUOUS_BASE)
+#endif
 
 /* The window Halo Custom Edition tag data are linked to (0x40440000):
 reserved at start-up when the game.custom_edition setting is on, else NULL
