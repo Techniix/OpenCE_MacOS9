@@ -261,6 +261,11 @@ NONE(_wait_r, (struct _reent *reent, int *status))
 NONE(_execve_r, (struct _reent *reent, const char *path, char *const *arguments, char *const *environment))
 NONE(_fcntl_r, (struct _reent *reent, int descriptor, int command, int argument))
 
+/* QuickDraw's variables: the toolchain's library has them too, but its linker
+gives those 96 bytes of the 206 they are, and QuickDraw writes the rest over the
+memory after the program's */
+QDGlobals qd = { { 0 }, 1 };
+
 /* first of all: the Toolbox, the program's memory, and the settings that say
 where its files are (beside it). It has no command line and no environment */
 void macos9_system_start(void)

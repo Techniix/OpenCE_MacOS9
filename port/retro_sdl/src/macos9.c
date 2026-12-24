@@ -1139,9 +1139,19 @@ static void key_push(int code, bool down)
 
 /* the keyboard as it is, against as it was: every key at once, the modifiers
 among them, which the Event Manager's events have not */
+static void quit_push(void);
+
+enum
+{
+	KEY_Q = 12,
+	KEY_COMMAND = 55,
+};
+
 static void keys_read(void)
 {
 	unsigned char now[16];
+	static bool quit_held;
+	bool quit;
 	int code;
 
 	if (in_front)
@@ -1156,6 +1166,12 @@ static void keys_read(void)
 			key_push(code, (now[code >> 3] & bit) != 0);
 	}
 	memcpy(keys_down, now, sizeof(keys_down));
+	/* (Command-Q here too: the event of a key pressed while others are held,
+	or in a long frame, does not always come) */
+	quit = (now[KEY_COMMAND >> 3] >> (KEY_COMMAND & 7) & 1) && (now[KEY_Q >> 3] >> (KEY_Q & 7) & 1);
+	if (quit && !quit_held)
+		quit_push();
+	quit_held = quit;
 }
 
 static bool key_held(int code)
@@ -1851,10 +1867,12 @@ void SDL_ShowOpenFileDialog(SDL_DialogFileCallback callback, void *userdata, SDL
 
 enum
 {
-	/* (1024 frames each: some 190 ms at 44.1 kHz in all. The thread has its
-	turn when the game gives it, once a frame at the least) */
-	AUDIO_BUFFER_COUNT = 8,
-	AUDIO_BUFFER_FRAMES = 1024,
+	/* (512 frames each: some 370 ms at 44.1 kHz in all, of which as many are
+	filled ahead as the time between two turns of the thread asks for. It has
+	its turn when the game gives it, once a frame at the least) */
+	AUDIO_BUFFER_COUNT = 32,
+	AUDIO_BUFFER_FRAMES = 512,
+	AUDIO_LEAST_AHEAD = 6,
 	AUDIO_MAXIMUM_CHANNELS = 8,
 	SAMPLED_SYNTHESIZER = 5,
 	INITIALIZE_STEREO = 0x00C0,
@@ -1963,13 +1981,33 @@ static void audio_fill(SDL_AudioStream *stream, short *output)
 			(size_t)stream->pending_frames * channels * sizeof(float));
 }
 
+/* how many buffers to have ahead: enough for half as long again as the longest
+wait for a turn of late, so that a slow scene does not break the sound up and
+a fast one is heard when it is seen */
+static unsigned long audio_ahead(const SDL_AudioStream *stream)
+{
+	static Uint64 last, longest;
+	Uint64 now = SDL_GetTicksNS(), wait = last ? now - last : 0;
+	unsigned long wanted;
+
+	last = now;
+	/* (forgotten over some seconds: 50 ms of it in one) */
+	longest = longest > wait / 20 ? longest - wait / 20 : 0;
+	if (wait > longest)
+		longest = wait;
+	wanted = AUDIO_LEAST_AHEAD + (unsigned long)(longest * 3 / 2 * stream->spec.freq / 1000000000ULL / AUDIO_BUFFER_FRAMES);
+	return wanted < AUDIO_BUFFER_COUNT ? wanted : AUDIO_BUFFER_COUNT;
+}
+
 static void *audio_thread(void *argument)
 {
 	SDL_AudioStream *stream = argument;
 
 	while (!stream->stopping)
 	{
-		while (stream->queued - stream->played < AUDIO_BUFFER_COUNT)
+		unsigned long ahead = audio_ahead(stream);
+
+		while (stream->queued - stream->played < ahead)
 		{
 			int index = (int)(stream->queued % AUDIO_BUFFER_COUNT);
 			SndCommand command;

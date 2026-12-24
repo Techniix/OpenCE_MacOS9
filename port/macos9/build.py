@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import re
+import struct
 import subprocess
 import sys
 from collections import Counter
@@ -125,6 +126,19 @@ def jobs():
     return [(source, [*arguments, f"-I{sdl}"]) for source, arguments in sorted(units.items())]
 
 
+def data_section_pad(path, extra=4096):
+    """Asks for more memory after the program's data than the linker counted:
+    it can give the last variables too little, and what they hold then falls
+    into the block after it."""
+    data = bytearray(path.read_bytes())
+    for index in range(struct.unpack_from(">H", data, 32)[0]):
+        header = 40 + 28 * index
+        if data[header + 24] in (1, 2):  # data, plain or packed
+            total = struct.unpack_from(">I", data, header + 8)[0]
+            struct.pack_into(">I", data, header + 8, total + extra)
+    path.write_bytes(data)
+
+
 def compile_and_link(filter_text, threads):
     """(where the toolchain is)"""
     toolchain = Path(os.environ["RETRO68"])
@@ -173,6 +187,7 @@ def compile_and_link(filter_text, threads):
         if not failed:
             tools = toolchain / "bin"
             subprocess.check_call([str(tools / "MakePEF"), str(program), "-o", str(BUILD / "Halo.pef")])
+            data_section_pad(BUILD / "Halo.pef")
             subprocess.check_call([str(tools / "Rez"), "port/macos9/halo.r", "-I", str(toolchain / "RIncludes"), "-I",
                                    str(toolchain / "powerpc-apple-macos/RIncludes"),
                                    "--data", str(BUILD / "Halo.pef"), "-o", str(BUILD / "Halo.bin"),
