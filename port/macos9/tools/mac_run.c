@@ -155,8 +155,10 @@ static void *block_new(word size, int temporary)
 	block = malloc(sizeof(*block) + size);
 	if (!block)
 		return NULL;
-	/* (a new block is not cleared) */
+	/* (a new block is not cleared, and code made in it runs, as on a Mac) */
 	memset(block + 1, 0xA5, size);
+	mprotect((void *)((word)block & ~0xFFFUL), ((word)block & 0xFFF) + sizeof(*block) + size,
+		PROT_READ | PROT_WRITE | PROT_EXEC);
 	block->size = size;
 	block->kind = temporary;
 	if (temporary)
@@ -646,6 +648,7 @@ static const char *agl_names[] =
 {
 	"aglChoosePixelFormat", "aglDestroyPixelFormat", "aglDescribePixelFormat", "aglCreateContext", "aglDestroyContext", "aglSetDrawable",
 	"aglUpdateContext", "aglSetCurrentContext", "aglSwapBuffers", "aglSetInteger", "aglGetError",
+	"aglQueryRendererInfo", "aglDestroyRendererInfo", "aglNextRendererInfo", "aglDescribeRenderer",
 };
 
 static const struct
@@ -718,7 +721,7 @@ static word agl_call(const char *name, struct call *call)
 		die("OpenGL is given something that is not the window");
 	else if (!strcmp(name, "aglDescribePixelFormat"))
 		*(word *)call->r[2] = call->r[1] == 12 ? 24 : 8;
-	else if (!strcmp(name, "aglGetError"))
+	else if (!strcmp(name, "aglGetError") || !strcmp(name, "aglQueryRendererInfo") || !strcmp(name, "aglNextRendererInfo"))
 		return 0;
 	return 1;
 }
@@ -966,6 +969,9 @@ word mac_call(word number, struct call *call)
 	{
 		*(word *)r[3] = 1;
 		text_print("library", (unsigned char *)r[0]);
+		/* (no DrawSprocket: the screen has its one mode) */
+		if (memcmp((unsigned char *)r[0] + 1, "OpenGL", 6))
+			return -2804;
 		return getenv("MAC_RUN_NO_OPENGL") ? -2804 : 0;
 	}
 	if (IS("FindSymbol"))
@@ -989,13 +995,22 @@ word mac_call(word number, struct call *call)
 		text_print("no symbol", wanted);
 		return -2802;
 	}
-	if (IS("StandardAlert"))
+	/* a message: its texts are the items of a list, and its first button is
+	pressed */
+	if (IS("NewDialog"))
 	{
-		text_print("alert", (unsigned char *)r[1]);
-		text_print("alert", (unsigned char *)r[2]);
-		*(short *)r[4] = 1;
-		return 0;
+		unsigned char *item = **(unsigned char ***)&r[8];
+		int count = *(short *)item + 1;
+
+		for (item += 2; count--; item += 14 + ((item[13] + 1) & ~1))
+			text_print("alert", item + 13);
+		return (word)window_record;
 	}
+	if (IS("ModalDialog"))
+		return *(short *)r[1] = 1, 0;
+	if (IS("TickCount"))
+		return (word)(microseconds() * 6 / 100000);
+
 	if (IS("NewRoutineDescriptor"))
 		return r[0];
 
@@ -1075,6 +1090,7 @@ word mac_call(word number, struct call *call)
 		/* (what draws, or needs nothing done) */
 		static const char quiet[] = " MoreMasters TEInit InitFonts InitCursor InitGraf InitDialogs InitWindows InitMenus "
 			"MaxApplZone FlushEvents ShowCursor HideCursor SelectWindow EndUpdate BeginUpdate ZeroScrap EraseRect "
+			"GetVRefNum FlushVol DrawDialog DisposeDialog GetPort PenSize PenNormal FrameRoundRect SysBeep HUnlock SetHandleSize "
 			"DiffRgn UnionRgn SetRectRgn RGBBackColor SizeWindow SetPort DrawMenuBar HLockHi DisposeWindow PutScrap ";
 		char wanted[64];
 

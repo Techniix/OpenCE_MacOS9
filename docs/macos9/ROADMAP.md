@@ -15,9 +15,11 @@
 - [x] Link the application
 - [x] Run the application in the test Toolbox: menus, keyboard, sound, a campaign level
 - [x] Run it on Mac OS 9.2.2 in EncoreOS: main menu, campaign, Blood Gulch alone
-- [ ] Speed: fewer vertices through the processor, static geometry prepared once
+- [x] Speed: shaders compiled to PowerPC code, only the vertices used, textures within the card's memory
+- [ ] Speed: static geometry prepared once, more of the combiners on the card
 - [ ] Fog, blob shadows, detail pass
-- [ ] Display modes of its own, gamepads (InputSprocket)
+- [x] Display modes of its own (DrawSprocket)
+- [ ] Gamepads (InputSprocket)
 - [ ] Network messages, saved games and profiles in the other builds' byte order
 - [ ] Open Transport; join a LAN game with a desktop OpenCE
-- [ ] Test on real G3 and G4 machines
+- [ ] Test on real G3 and G4 machines ([TESTING.md](TESTING.md))

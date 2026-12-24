@@ -5,10 +5,16 @@ A build of OpenCE for Mac OS 9 on PowerPC (G3 and G4). It starts from
 renderer (`port/retro_gl`), SDL layer (`port/retro_sdl`) and tag relocation
 were written to be shared with it.
 
-It runs on Mac OS 9.2.2: the menus, a campaign level and Blood Gulch, with the
-keyboard, the mouse and Apple's OpenGL on an ATI Radeon. **So far only in
-EncoreOS, whose Radeon is emulated; not on a Mac yet**, and it is slow
-(2 to 3 frames a second in Blood Gulch, on an emulated processor).
+It runs on Mac OS 9.2.2: the menus, the campaign, multiplayer maps on one
+machine and saved profiles, with the keyboard, the mouse, sound and Apple's
+OpenGL on an ATI Radeon. **So far only in EncoreOS, whose Radeon is emulated;
+not on a Mac yet.** There it draws Blood Gulch at 10 to 18 frames a second and
+the campaign's larger scenes at 2 to 6. [Testing on a real
+Mac](../../docs/macos9/TESTING.md) says what is wanted.
+
+A frame of Blood Gulch takes 18 million PowerPC instructions, one of the Pillar
+of Autumn seen from outside 62 million (counted in the emulator): what a Mac
+makes of that is not measured.
 
 ## Target and testing
 
@@ -29,18 +35,18 @@ which runs Mac OS 9.2.2 with Apple's own ATI drivers on an emulated Radeon
 
 | Part | State |
 | --- | --- |
-| Building (`build.py`) | All 754 units compile and link with Retro68 into `Halo.bin` (MacBinary) and `Halo.dsk`: 12 MB of code, 34 MB of data. |
+| Building (`build.py`) | All 755 units compile and link with Retro68 into `Halo.bin` (MacBinary) and `Halo.dsk`: 12 MB of code, 34 MB of data. |
 | Byte order | The 24 retail maps convert, and the game's tag validator finds nothing to correct in them on a big-endian PowerPC. The game plays the same on x86 and PowerPC, tick by tick, on every campaign level but one (`a30`: one bullet's direction, in its last digit). |
-| Files, memory, threads, clocks (`src/`) | Work on 9.2.2. |
-| Window, keyboard, mouse, OpenGL, sound (`port/retro_sdl/src/macos9.c`) | Work on 9.2.2, full screen, and the desktop comes back as it was; the sound has not been listened to, nor switching to other programs tried. No gamepads. |
-| Renderer (`port/retro_gl`) | The main menu comes out the same from the x86 and PowerPC builds. It draws the same through ATI's OpenGL 1.1 (two texture units, `GL_EXT_texture_env_combine`, a depth buffer of 16 bits, no stencil). It transforms vertices on the processor, 70,000 of them a frame outdoors: its speed is the next work. |
+| Files, memory, threads, clocks (`src/`) | Work on 9.2.2, with 256 MB of memory or more. |
+| Window, keyboard, mouse, OpenGL, sound (`port/retro_sdl/src/macos9.c`) | Work on 9.2.2. The game takes a mode of the screen of its own (640x480 to begin with) with DrawSprocket, and the desktop comes back as it was. Sound was recorded from the emulator and is whole but for short gaps while levels load. Switching to other programs has not been tried. No gamepads. |
+| Renderer (`port/retro_gl`) | The main menu comes out the same from the x86 and PowerPC builds. It draws the same through ATI's OpenGL 1.1 (two texture units, `GL_EXT_texture_env_combine`, a depth buffer of 32 bits, no stencil). It transforms vertices on the processor, with code made for each pair of shaders, and keeps a frame's textures within the card's memory. |
 | Network | A machine alone, for games on one machine. Messages and saved games are in PowerPC's byte order, so not yet for play with other builds. Open Transport is not started. |
 | Movies (Bink) | Skipped. |
 | OpenGL probe (`probe/`) | Runs on 9.2.2; its report for a Radeon is what the renderer was fitted to. |
 
 ## Running it
 
-On a disk that can be written, with 500 MB free, a folder with:
+On a disk that can be written, with 350 MB free beside the maps, a folder with:
 
     Halo                the application, from Halo.dsk
     maps/               converted maps (below): ui.map, and the levels wanted
@@ -62,7 +68,9 @@ starts that level without the menus.
 
 It runs Retro68's `powerpc-apple-macos-gcc` from `RETRO68` (a toolchain
 folder) or from the `ghcr.io/autc04/retro68` Docker image. The report lists
-the first error of each unit that fails.
+the first error of each unit that fails. `python3
+port/macos9/tools/check_room.py` then checks that the linker gave each shared
+variable its room, which it does not always.
 
 The OpenGL probe is a program of its own:
 

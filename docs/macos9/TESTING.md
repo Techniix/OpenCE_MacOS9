@@ -8,7 +8,7 @@ This is an early build. It has run on Mac OS 9.2.2 in an emulator with an ATI Ra
 - Mac OS 9.0 to 9.2.2 (8.6 may do; not tried)
 - 256 MB of memory, or virtual memory turned on to make up for it
 - A 3D card with 16 MB of video memory or more, and OpenGL 1.2 or later (Mac OS 9.1 and later have it)
-- 500 MB free on the hard disk
+- 350 MB free on the hard disk beside the maps
 - The game's maps, converted for the Mac (below)
 
 ## Installing

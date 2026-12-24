@@ -1,6 +1,6 @@
 # OpenCE for Mac OS 9
 
-A port of [OpenCE](https://github.com/OpenCommunityEdition/OpenCE), the Halo: Combat Evolved decompilation, to Mac OS 9 on PowerPC. **Work in progress: the game's code compiles for PowerPC, but nothing runs yet.** Start with [port/macos9/README.md](port/macos9/README.md) and the [roadmap](docs/macos9/ROADMAP.md).
+A port of [OpenCE](https://github.com/OpenCommunityEdition/OpenCE), the Halo: Combat Evolved decompilation, to Mac OS 9 on PowerPC. **Work in progress.** It runs on Mac OS 9.2.2 in an emulator: the menus, the campaign and multiplayer maps on one machine, with sound. It has not run on a real Mac yet: [how to test it](docs/macos9/TESTING.md). For the rest, see [port/macos9/README.md](port/macos9/README.md) and the [roadmap](docs/macos9/ROADMAP.md).
 
 It is based on [OpenCE_Win9x](https://github.com/Techniix/OpenCE_Win9x). You need your own copy of the Xbox game; no game data is included. OpenCE's own README follows.
 
