@@ -46,7 +46,7 @@ Many are in the game's menus. All are in config.toml, which the game writes besi
 
 - display.resolution: "640x480" to begin with. "800x600" and "1024x768" are sharper and slower
 - display.mode: "fullscreen", or "windowed" to run in a window of the desktop
-- display.old_card_detail: "auto" chooses by the processor and the card. "full", "reduced" and "low" say which: low leaves out grass, reflections and distant small things
+- display.old_card_detail: "auto" chooses by the processor and the card. "full", "reduced" and "low" say which: low leaves out grass, reflections and distant small things, and draws simpler trees and people far off
 - display.texture_memory: 0 uses what the card says it has. Try 8 when textures make it stutter
 - display.show_fps: true shows frames a second
 - audio.reverb: true has the echo of rooms, for a fast G4
@@ -62,7 +62,7 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 - It is slow in the campaign's larger scenes.
 - Fog, object shadows and the finest surface detail are missing or simpler than on the Xbox. Water is flat.
 - Movies are skipped.
-- Network play (Multiplayer, System Link) is new: Blood Gulch slayer was played with PCs; vehicles, co-op and other game types were not tried between machines.
+- Network play (Multiplayer, System Link) is new: slayer, races, vehicles and co-op were played between test builds on one computer, not yet between real machines.
 - Saved games are only for the Mac version.
 
 ## What to try
