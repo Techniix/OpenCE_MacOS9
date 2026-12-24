@@ -607,6 +607,23 @@ static void upload_level(RGLint level, RGLint internal, const unsigned char *rgb
 	unsigned short *packed = retro_gl_capabilities.packed_texels ? malloc(width * height * 2) : NULL;
 	unsigned long index;
 
+	if (packed && internal == RGL_RGBA8)
+	{
+		/* (in the order the cards keep them) */
+		unsigned long *whole = malloc(width * height * 4);
+
+		free(packed);
+		if (!whole)
+			return;
+		for (index = 0; index < width * height; index++, rgba += 4)
+			whole[index] = (unsigned long)rgba[3] << 24 | (unsigned long)rgba[0] << 16 | (unsigned long)rgba[1] << 8 |
+				rgba[2];
+		RGL.rgl_glPixelStorei(RGL_UNPACK_ALIGNMENT, 4);
+		RGL.rgl_glTexImage2D(RGL_TEXTURE_2D, level, internal, (RGLsizei)width, (RGLsizei)height, 0, RGL_BGRA,
+			RGL_UNSIGNED_INT_8_8_8_8_REV, whole);
+		free(whole);
+		return;
+	}
 	if (!packed)
 	{
 		RGL.rgl_glPixelStorei(RGL_UNPACK_ALIGNMENT, 1);
@@ -655,11 +672,19 @@ static void upload_level(RGLint level, RGLint internal, const unsigned char *rgb
 	free(packed);
 }
 
+/* partly transparent textures of some size keep eight bits of each: smokes,
+glows and skies, which four show as steps, or as a pattern of dots */
+static BOOL whole_bytes(int alpha, unsigned long texels)
+{
+	return retro_gl_capabilities.packed_texels && alpha == 2 && texels <= 256 * 256;
+}
+
 /* uploads the RGBA texels (and, with mipmaps, levels made from them by
 averaging, which reuses the buffer) into the bound texture */
 static void upload_rgba(unsigned char *rgba, unsigned long width, unsigned long height, int mipmaps, int alpha)
 {
-	RGLint internal = alpha == 0 ? RGL_RGB5 : alpha == 1 ? RGL_RGB5_A1 : RGL_RGBA4;
+	RGLint internal = alpha == 0 ? RGL_RGB5 : alpha == 1 ? RGL_RGB5_A1 : whole_bytes(alpha, width * height) ? RGL_RGBA8 :
+		RGL_RGBA4;
 	RGLint level = 0;
 
 	upload_level(0, internal, rgba, width, height);
@@ -703,7 +728,7 @@ struct texture_entry
 	unsigned long generation;
 	unsigned long last_used;
 	/* in video memory, with its mipmaps */
-	unsigned long video_bytes;
+	unsigned long video_bytes, texel_bytes;
 	/* its texels, at the full size too; and the most it may have (0: all),
 	brought down when what one frame draws does not fit the card's memory: a
 	card that has to be sent its textures again every frame is many times
@@ -786,12 +811,13 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 	free(rgba);
 	statistics.uploads++;
 	statistics.all_bytes -= entry->video_bytes;
-	entry->video_bytes = fit_width * fit_height * 2 * (description->levels > 1 ? 4 : 3) / 3;
+	entry->texel_bytes = whole_bytes(alpha, fit_width * fit_height) ? 4 : 2;
+	entry->video_bytes = fit_width * fit_height * entry->texel_bytes * (description->levels > 1 ? 4 : 3) / 3;
 	statistics.all_bytes += entry->video_bytes;
 	entry->texels = fit_width * fit_height;
 	if (entry->most_texels == entry->wanted_texels)
 		entry->full_texels = entry->texels;
-	statistics.upload_bytes += fit_width * fit_height * 2;
+	statistics.upload_bytes += fit_width * fit_height * entry->texel_bytes;
 }
 
 int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, struct retro_texture *result)
@@ -900,7 +926,7 @@ static unsigned long bytes_with(const struct texture_entry *entry, unsigned long
 
 	while (most && texels > most)
 		texels /= 4;
-	return texels * 2 * (entry->texture.has_mipmaps ? 4 : 3) / 3;
+	return texels * (entry->texel_bytes ? entry->texel_bytes : 2) * (entry->texture.has_mipmaps ? 4 : 3) / 3;
 }
 
 /* after a frame, before the next draws */

@@ -163,12 +163,13 @@ static void texels_turn(void *data, unsigned size, unsigned type)
 		turn = getenv("GL_REPLAY_BIG_ENDIAN") != NULL;
 	if (!turn || type == GL_UNSIGNED_BYTE)
 		return;
-	for (at = 0; at + 1 < size; at += 2)
+	for (at = 0; type == GL_UNSIGNED_INT_8_8_8_8_REV && at + 3 < size; at += 4)
 	{
-		byte = bytes[at];
-		bytes[at] = bytes[at + 1];
-		bytes[at + 1] = byte;
+		byte = bytes[at], bytes[at] = bytes[at + 3], bytes[at + 3] = byte;
+		byte = bytes[at + 1], bytes[at + 1] = bytes[at + 2], bytes[at + 2] = byte;
 	}
+	for (at = 0; type != GL_UNSIGNED_INT_8_8_8_8_REV && at + 1 < size; at += 2)
+		byte = bytes[at], bytes[at] = bytes[at + 1], bytes[at + 1] = byte;
 }
 
 static void draw(void)

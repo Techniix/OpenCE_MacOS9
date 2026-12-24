@@ -263,15 +263,15 @@ static void glDeleteTextures_(RGLsizei count, const RGLuint *names)
 		put(*names++);
 }
 
-static unsigned long texel_bytes(RGLenum format)
+static unsigned long texel_bytes(RGLenum format, RGLenum type)
 {
-	return format == RGL_RGBA ? 4 : format == RGL_RGB ? 3 : 1;
+	return type != RGL_UNSIGNED_BYTE && type != RGL_UNSIGNED_INT_8_8_8_8_REV ? 2 : format == RGL_RGBA || format == RGL_BGRA ? 4 : format == RGL_RGB ? 3 : 1;
 }
 
 static void glTexImage2D_(RGLenum target, RGLint level, RGLint internal, RGLsizei width, RGLsizei height, RGLint border,
 	RGLenum format, RGLenum type, const RGLvoid *pixels)
 {
-	unsigned long size = pixels ? (unsigned long)width * height * (type == RGL_UNSIGNED_BYTE ? texel_bytes(format) : 2) : 0;
+	unsigned long size = pixels ? (unsigned long)width * height * texel_bytes(format, type) : 0;
 
 	(void)border;
 	put(_glTexImage2D);
@@ -289,7 +289,7 @@ static void glTexImage2D_(RGLenum target, RGLint level, RGLint internal, RGLsize
 static void glTexSubImage2D_(RGLenum target, RGLint level, RGLint x, RGLint y, RGLsizei width, RGLsizei height,
 	RGLenum format, RGLenum type, const RGLvoid *pixels)
 {
-	unsigned long size = (unsigned long)width * height * (type == RGL_UNSIGNED_BYTE ? texel_bytes(format) : 2);
+	unsigned long size = (unsigned long)width * height * texel_bytes(format, type);
 
 	put(_glTexSubImage2D);
 	put(target);

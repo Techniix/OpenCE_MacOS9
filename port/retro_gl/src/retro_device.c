@@ -583,7 +583,6 @@ HRESULT WINAPI Direct3D_CreateDevice(UINT adapter, D3DDEVTYPE device_type, void 
 
 			lens_flares_occluded_by_ray = TRUE;
 		}
-		old_card_detail_apply(retro_detail());
 		if (!config_boolean("debug.null_renderer") && platform_video_initialize(SCREEN_WIDTH, SCREEN_HEIGHT))
 			gl_initialize();
 		else
