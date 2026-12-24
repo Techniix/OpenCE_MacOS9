@@ -50,6 +50,7 @@ with), the desktop's link handler, Discord.
 #include <unistd.h>
 
 #include "posix.h"
+#include "../../include/halo_byte_order.h"
 
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -90,11 +91,11 @@ with), the desktop's link handler, Discord.
 
 /* in network byte order: 127.0.0.1; 10.0.0.1, the machine's address on its
 own network; the network's broadcast addresses */
-#define LOOPBACK_ADDRESS 0x0100007fu
-#define DEFAULT_LOCAL_ADDRESS 0x0100000au
-#define NETWORK_BROADCAST 0xffffff0au
+#define LOOPBACK_ADDRESS HALO_NETWORK_LONG(0x7f000001u)
+#define DEFAULT_LOCAL_ADDRESS HALO_NETWORK_LONG(0x0a000001u)
+#define NETWORK_BROADCAST HALO_NETWORK_LONG(0x0affffffu)
 #define LIMITED_BROADCAST 0xffffffffu
-#define IS_NETWORK(ip) (((ip) & 0xffu) == 10u)
+#define IS_NETWORK(ip) ((HALO_NETWORK_LONG(ip) >> 24) == 10u)
 
 /* descriptors apart from the file system's */
 #define SOCKET_BASE 0x4000
@@ -149,7 +150,7 @@ void web_js_websocket_close(int index, unsigned int connection);
 /* the brokers' URLs, by their stand-in addresses: 198.19.0.1 and on */
 #define MAXIMUM_WEBSOCKET_URLS 8
 #define WEBSOCKET_URL_SIZE 256
-#define IS_WEBSOCKET_ADDRESS(ip) (((ip) & 0xffffffu) == (198u | 19u << 8))
+#define IS_WEBSOCKET_ADDRESS(ip) ((HALO_NETWORK_LONG(ip) >> 8) == (198u << 16 | 19u << 8))
 
 /* sockaddr_in, as Winsock and BSD share it */
 struct address
@@ -220,7 +221,7 @@ static int websocket_url_count;
 
 static unsigned short swap16(unsigned short value)
 {
-	return (unsigned short)((value >> 8) | (value << 8));
+	return HALO_NETWORK_SHORT(value);
 }
 
 static int fail(int error)
@@ -244,7 +245,7 @@ static unsigned int parse_ipv4(const char *text)
 	if (text && sscanf(text, "%u.%u.%u.%u%c", &parts[0], &parts[1], &parts[2], &parts[3], &extra) == 4 &&
 		parts[0] < 256 && parts[1] < 256 && parts[2] < 256 && parts[3] < 256)
 	{
-		return parts[0] | (parts[1] << 8) | (parts[2] << 16) | (parts[3] << 24);
+		return HALO_NETWORK_LONG((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]);
 	}
 	return 0;
 }
@@ -590,7 +591,7 @@ static int wait_changed(const struct timespec *deadline);
 WebSocket opens, which makes it writeable (or fails, which ends it) */
 static int connect_websocket(struct web_socket *socket, const struct address *to)
 {
-	unsigned int number = to->ip >> 24;
+	unsigned int number = HALO_NETWORK_LONG(to->ip) & 0xff;
 
 	if (number < 1 || number > (unsigned int)websocket_url_count)
 		return fail(WSAENETUNREACH);
@@ -1530,7 +1531,7 @@ posix_ulong posix_resolve_ipv4(const char *host)
 		if (index == websocket_url_count && websocket_url_count < MAXIMUM_WEBSOCKET_URLS)
 			strcpy(websocket_urls[websocket_url_count++], host);
 		pthread_mutex_unlock(&net_lock);
-		return index < websocket_url_count ? 198u | 19u << 8 | (unsigned int)(index + 1) << 24 : 0;
+		return index < websocket_url_count ? HALO_NETWORK_LONG(198u << 24 | 19u << 16 | (unsigned int)(index + 1)) : 0;
 	}
 	/* otherwise dotted quads only: a page cannot look names up */
 	return parse_ipv4(host);

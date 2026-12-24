@@ -110,6 +110,11 @@ def build(target, release, jobs):
         # and its threads, which give way to each other
         units["port/macos9/src/threads.c"] = ["-O2", "-D_GNU_SOURCE", "-Iport/macos9/include/posix"]
         units["port/macos9/src/memory_watch.c"] = units.pop("port/linux/src/memory_watch.c")
+        # and the sockets of a machine alone: a local game's
+        units["port/macos9/src/net_alone.c"] = ["-O2"]
+        units["port/web/src/web_net.c"] = ["-O2", "-std=gnu11", "-D_GNU_SOURCE", "-Iport/macos9/include/posix",
+                                           "-Iport/linux/src"]
+        del units["port/linux/src/posix_net.c"]
         # (graphics drivers' files: it finds glibc's open with dlsym, which a
         # static program has not)
         del units["port/linux/src/posix_trace_marker.c"]
