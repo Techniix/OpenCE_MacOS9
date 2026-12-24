@@ -405,8 +405,8 @@ static void render_contrail(
 			first_vertex = vertices;
 			if (!(definition->flags & (1 << _contrail_first_point_unfaded_bit)))
 			{
-				((byte *)&first_vertex[0].color)[3] = 0;
-				((byte *)&first_vertex[1].color)[3] = 0;
+				first_vertex[0].color &= 0x00FFFFFF; /* port: its alpha, in either byte order */
+				first_vertex[1].color &= 0x00FFFFFF; /* port: its alpha, in either byte order */
 			}
 			if (!(definition->flags & (1 << _contrail_last_point_unfaded_bit)))
 			{

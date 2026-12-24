@@ -275,7 +275,15 @@ struct network_game_message_packet_definitions
 union network_game_message_size
 {
 	long value;
+#ifdef HALO_BIG_ENDIAN /* port: the low half of the long, wherever it is */
+	struct
+	{
+		short high_half;
+		short encoded;
+	};
+#else
 	short encoded;
+#endif
 };
 
 #define DEFINE_NETWORK_GAME_MESSAGE(name, size) typedef struct name { byte opaque[size]; } name

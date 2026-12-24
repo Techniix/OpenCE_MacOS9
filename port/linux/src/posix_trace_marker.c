@@ -22,6 +22,7 @@ Built with the host ABI.
 
 /* open and open64 as two functions, not open as glibc's open64 */
 #undef _FILE_OFFSET_BITS
+#undef _TIME_BITS
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>

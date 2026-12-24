@@ -137,6 +137,7 @@ void byte_swap_memory(
 		0x73,
 		code==_2byte || code==_4byte || code==_8byte);
 
+#ifndef HALO_BIG_ENDIAN /* port: byte_swapping.h's SWAP2 */
 	switch (code)
 	{
 	case _2byte:
@@ -175,6 +176,7 @@ void byte_swap_memory(
 		break;
 	}
 	}
+#endif
 
 	return;
 }
@@ -392,6 +394,7 @@ void byte_swap_data(
 		definition->verified = TRUE;
 	}
 
+#ifndef HALO_BIG_ENDIAN /* port: byte_swapping.h's SWAP2 */
 	if (data)
 	{
 		for (index = 0; index<data_count; index++)
@@ -404,6 +407,7 @@ void byte_swap_data(
 				NULL);
 		}
 	}
+#endif
 
 	return;
 }

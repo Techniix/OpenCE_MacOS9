@@ -45,9 +45,15 @@ union message_header_value
 	word value;
 	struct
 	{
+#ifdef HALO_BIG_ENDIAN /* port: (gcc's first field is the high bits there) */
+		word message_size : 12;
+		word type : 2;
+		word flags : 2;
+#else
 		word flags : 2;
 		word type : 2;
 		word message_size : 12;
+#endif
 	} fields;
 };
 

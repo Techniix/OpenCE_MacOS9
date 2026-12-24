@@ -22,8 +22,16 @@ enum
 
 /* ---------- macros */
 
+/* port: what is swapped (network messages, tags' group names, compressed
+data's sizes) goes to and from big-endian: a big-endian machine has it so
+already, and swaps nothing */
+#ifdef HALO_BIG_ENDIAN
+#define SWAP2(q) (q)
+#define SWAP4(q) (q)
+#else
 #define SWAP2(q) (((q)>>8) | (((q)<<8)&0xff00))
 #define SWAP4(q) (((q)>>24) | (((q)>>8)&0xff00) | (((q)<<8)&0x00ff0000) | (((q)<<24)&0xff000000))
+#endif
 
 /* ---------- types */
 

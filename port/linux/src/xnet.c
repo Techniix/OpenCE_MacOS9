@@ -46,6 +46,7 @@ alone peers reach.
 */
 
 #include "platform.h"
+#include "../../include/halo_byte_order.h"
 #include "posix.h"
 #include "port_config.h"
 #include "p2p.h"
@@ -1071,22 +1072,22 @@ int PASCAL __WSAFDIsSet(SOCKET socket, halo_ws_fd_set *set)
 
 u_long WSAAPI halo_ws_htonl(u_long value)
 {
-	return __builtin_bswap32(value);
+	return HALO_NETWORK_LONG(value);
 }
 
 u_long WSAAPI halo_ws_ntohl(u_long value)
 {
-	return __builtin_bswap32(value);
+	return HALO_NETWORK_LONG(value);
 }
 
 u_short WSAAPI halo_ws_htons(u_short value)
 {
-	return (u_short)((value << 8) | (value >> 8));
+	return HALO_NETWORK_SHORT(value);
 }
 
 u_short WSAAPI halo_ws_ntohs(u_short value)
 {
-	return (u_short)((value << 8) | (value >> 8));
+	return HALO_NETWORK_SHORT(value);
 }
 
 unsigned long WSAAPI halo_ws_inet_addr(const char *text)
@@ -1113,8 +1114,7 @@ unsigned long WSAAPI halo_ws_inet_addr(const char *text)
 	}
 	if (count != 4 || *text)
 		return INADDR_NONE;
-	/* network byte order on a little-endian host */
-	return parts[0] | (parts[1] << 8) | (parts[2] << 16) | (parts[3] << 24);
+	return HALO_NETWORK_LONG((parts[0] << 24) | (parts[1] << 16) | (parts[2] << 8) | parts[3]);
 }
 
 /* ---------- XNet */

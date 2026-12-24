@@ -59,6 +59,7 @@ only look up and create stand-ins.
 */
 
 #include "platform.h"
+#include "../../include/halo_byte_order.h"
 #include "posix.h"
 #include "server_master.h"
 #include "port_config.h"
@@ -529,12 +530,12 @@ static int hex_value(char digit)
 
 static unsigned long network_long(unsigned long value)
 {
-	return __builtin_bswap32(value);
+	return HALO_NETWORK_LONG(value);
 }
 
 static unsigned short network_short(unsigned short value)
 {
-	return (unsigned short)(value << 8 | value >> 8);
+	return HALO_NETWORK_SHORT(value);
 }
 
 static void put_short(unsigned char *bytes, unsigned short value)

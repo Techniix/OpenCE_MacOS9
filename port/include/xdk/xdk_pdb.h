@@ -1094,12 +1094,22 @@ struct _FILETIME {
 
 union _LARGE_INTEGER {
     struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        long HighPart;
+        unsigned long LowPart;
+#else
         unsigned long LowPart;
         long HighPart;
+#endif
     };
     struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        long HighPart;
+        unsigned long LowPart;
+#else
         unsigned long LowPart;
         long HighPart;
+#endif
     } u;
     __int64 QuadPart;
 };
@@ -1170,12 +1180,22 @@ struct _SYSTEMTIME {
 
 union _ULARGE_INTEGER {
     struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        unsigned long HighPart;
+        unsigned long LowPart;
+#else
         unsigned long LowPart;
         unsigned long HighPart;
+#endif
     };
     struct {
+#if defined(__BYTE_ORDER__) && __BYTE_ORDER__ == __ORDER_BIG_ENDIAN__
+        unsigned long HighPart;
+        unsigned long LowPart;
+#else
         unsigned long LowPart;
         unsigned long HighPart;
+#endif
     } u;
     unsigned __int64 QuadPart;
 };

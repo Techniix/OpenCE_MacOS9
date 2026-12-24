@@ -31,6 +31,14 @@ symbols in this file:
 
 /* ---------- macros */
 
+/* port: a word of a quad word, the lowest first (January reads the words as a
+little-endian machine has them) */
+#ifdef HALO_BIG_ENDIAN
+#define QWORD_WORD(qword_value, index) qword_value words[3 - (index)]
+#else
+#define QWORD_WORD(qword_value, index) qword_value words[index]
+#endif
+
 /* ---------- structures */
 
 /* ---------- prototypes */
@@ -40,6 +48,31 @@ static void negate64(
 	struct qword_value *result);
 
 /* ---------- globals */
+
+/* port: four words, the lowest first, as a quad word and back */
+static void words_to_qword(
+	word const *words,
+	struct qword_value *value)
+{
+	long i;
+
+	for (i = 0; i < 4; i++)
+		QWORD_WORD(value->, i) = words[i];
+
+	return;
+}
+
+static void words_from_qword(
+	struct qword_value const *value,
+	word *words)
+{
+	long i;
+
+	for (i = 0; i < 4; i++)
+		words[i] = QWORD_WORD(value->, i);
+
+	return;
+}
 
 /* ---------- public code */
 
@@ -57,12 +90,12 @@ void add64(
 	carry = 0;
 	for (i = 0; i < 4; i++)
 	{
-		value = a->words[i] + b->words[i] + carry;
+		value = QWORD_WORD(a->, i) + QWORD_WORD(b->, i) + carry;
 		if (value > 0xFFFF)
 			carry = 1;
 		else
 			carry = 0;
-		result->words[i] = (word)value;
+		QWORD_WORD(result->, i) = (word)value;
 	}
 
 	return;
@@ -99,16 +132,16 @@ void multiply64(
 	{
 		for (j = 0; j < 4; j++)
 		{
-			product = a->words[i] * b->words[j];
+			product = QWORD_WORD(a->, i) * QWORD_WORD(b->, j);
 			accumulator[i + j] += product & 0xFFFF;
 			accumulator[i + j + 1] += product >> 16;
 		}
 	}
 
-	result->words[0] = (word)accumulator[0];
-	result->words[1] = (word)accumulator[1];
-	result->words[2] = (word)accumulator[2];
-	result->words[3] = (word)accumulator[3];
+	QWORD_WORD(result->, 0) = (word)accumulator[0];
+	QWORD_WORD(result->, 1) = (word)accumulator[1];
+	QWORD_WORD(result->, 2) = (word)accumulator[2];
+	QWORD_WORD(result->, 3) = (word)accumulator[3];
 
 	return;
 }
@@ -130,7 +163,7 @@ void divide64(
 
 	for (i = 0; i < 4; i++)
 	{
-		work[i] = denominator->words[i];
+		work[i] = QWORD_WORD(denominator->, i);
 		work[i + 4] = 0;
 	}
 
@@ -144,19 +177,19 @@ void divide64(
 			carry >>= 16;
 		}
 
-		current = *(struct qword_value *)&work[4];
+		words_to_qword(&work[4], &current);
 		subtract64(&current, numerator, &difference);
-		if (!(difference.words[3] & 0x8000))
+		if (!(QWORD_WORD(difference., 3) & 0x8000))
 		{
-			*(struct qword_value *)&work[4] = difference;
+			words_from_qword(&difference, &work[4]);
 			work[0]++;
 		}
 	}
 
 	if (quotient)
-		*quotient = *(struct qword_value *)&work[0];
+		words_to_qword(&work[0], quotient);
 	if (remainder)
-		*remainder = *(struct qword_value *)&work[4];
+		words_to_qword(&work[4], remainder);
 
 	return;
 }
@@ -171,16 +204,16 @@ static void negate64(
 
 	match_assert("c:\\halo\\SOURCE\\bungie_net\\common\\64bit_math.c", 58, a && result);
 
-	result->words[0] = (word)-a->words[0];
-	if (a->words[0])
+	QWORD_WORD(result->, 0) = (word)-QWORD_WORD(a->, 0);
+	if (QWORD_WORD(a->, 0))
 		carry = 1;
-	result->words[1] = (word)-(a->words[1] + carry);
-	if (a->words[1])
+	QWORD_WORD(result->, 1) = (word)-(QWORD_WORD(a->, 1) + carry);
+	if (QWORD_WORD(a->, 1))
 		carry = 1;
-	result->words[2] = (word)-(a->words[2] + carry);
-	if (a->words[2])
+	QWORD_WORD(result->, 2) = (word)-(QWORD_WORD(a->, 2) + carry);
+	if (QWORD_WORD(a->, 2))
 		carry = 1;
-	result->words[3] = (word)-(a->words[3] + carry);
+	QWORD_WORD(result->, 3) = (word)-(QWORD_WORD(a->, 3) + carry);
 
 	return;
 }

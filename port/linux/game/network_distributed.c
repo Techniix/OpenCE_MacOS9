@@ -54,6 +54,7 @@ machine (their datum identifiers need not be).
 */
 
 #include "cseries.h"
+#include "../../include/halo_byte_order.h"
 #include "cseries/errors.h"
 #include "cache/cache_files.h"
 #include "devices/devices.h"
@@ -4208,11 +4209,10 @@ unsigned long distributed_real_address(
 	if ((address & 0xFFC00000) == 0x64400000)
 	{
 		/* (p2p.c's in network byte order: the first number the lowest byte) */
-		unsigned long network = (address >> 24) | ((address >> 8) & 0xFF00) | ((address << 8) & 0xFF0000) |
-			(address << 24);
+		unsigned long network = HALO_NETWORK_LONG(address);
 		unsigned long real = p2p_peer_endpoint_address(network);
 
-		return (real >> 24) | ((real >> 8) & 0xFF00) | ((real << 8) & 0xFF0000) | (real << 24);
+		return HALO_NETWORK_LONG(real);
 	}
 	return address;
 }

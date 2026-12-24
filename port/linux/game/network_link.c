@@ -21,6 +21,7 @@ come from the wire.
 */
 
 #include "cseries.h"
+#include "../../include/halo_byte_order.h"
 #include "networking/network_game_manager.h"
 #include "networking/network_game_protocol.h"
 #include "networking/network_messages.h"
@@ -176,7 +177,7 @@ void network_link_check_pass(
 	/* (its tunnel's binding: an internet play peer's stand-in, in
 	100.64.0.0/10, in network byte order) */
 	virtual_address = (address & 0xFFC00000) == 0x64400000 ?
-		(address >> 24) | ((address >> 8) & 0xFF00) | ((address << 8) & 0xFF0000) | (address << 24) : 0;
+		HALO_NETWORK_LONG(address) : 0;
 	network_link_machines[machine_index].verified = player_link_server_check(network_link_machines[machine_index].pass,
 		network_link_machines[machine_index].proof, virtual_address,
 		network_link_machines[machine_index].discord_id, sizeof(network_link_machines[machine_index].discord_id),

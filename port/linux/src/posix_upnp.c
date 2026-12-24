@@ -36,6 +36,7 @@ time.
 #endif
 
 #include "posix.h"
+#include "../../include/halo_byte_order.h"
 
 #include "miniupnpc.h"
 #include "upnpcommands.h"
@@ -67,7 +68,7 @@ static struct
 
 static unsigned short swap_short(unsigned short value)
 {
-	return (unsigned short)(value << 8 | value >> 8);
+	return HALO_NETWORK_SHORT(value);
 }
 
 /* whether no socket here has this UDP port (network byte order): a
@@ -228,7 +229,7 @@ int posix_upnp_forward_udp(unsigned short port, unsigned short preferred_port, p
 			strupnperror(result) ? strupnperror(result) : "unknown");
 		return 0;
 	}
-	*external_address = (posix_ulong)(parts[0] | parts[1] << 8 | parts[2] << 16 | (posix_ulong)parts[3] << 24);
+	*external_address = HALO_NETWORK_LONG((posix_ulong)parts[0] << 24 | parts[1] << 16 | parts[2] << 8 | parts[3]);
 	*external_port = swap_short(try_port);
 	return 1;
 }

@@ -132,8 +132,13 @@ struct direction_playback_controller
 
 struct animation_event_header
 {
+#ifdef HALO_BIG_ENDIAN /* port: (gcc's first field is the high bits there) */
+	byte event_type : 6;
+	byte time_delta : 2;
+#else
 	byte time_delta : 2;
 	byte event_type : 6;
+#endif
 };
 
 struct vector_char_difference_data

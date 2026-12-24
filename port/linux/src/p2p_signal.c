@@ -69,6 +69,7 @@ answered it in a while.
 */
 
 #include "platform.h"
+#include "../../include/halo_byte_order.h"
 #include "posix.h"
 #include "port_config.h"
 #include "p2p_internal.h"
@@ -387,7 +388,7 @@ static int elapsed(unsigned long since, unsigned long time)
 
 static unsigned short network_short(unsigned short value)
 {
-	return (unsigned short)(value << 8 | value >> 8);
+	return HALO_NETWORK_SHORT(value);
 }
 
 /* whether some of a budget is left now (maximum at once, one more each

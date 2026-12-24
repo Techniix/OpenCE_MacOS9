@@ -1,0 +1,162 @@
+#!/usr/bin/env python3
+"""Builds the whole game for a big-endian PowerPC (and x86) Linux, to run
+under qemu-user as a dedicated server: no window, no graphics, no sound.
+
+    python3 port/macos9/tools/bench_game.py          # build/macos9/bench/{ppc,x86}/halo
+    qemu-ppc -s 1048576 build/macos9/bench/ppc/halo --server --config config.toml
+
+What the Mac build's game code gets wrong because of byte order shows here,
+next to the x86 program built the same way. The units and their flags are the
+Linux build's own (tools/linux_build.py), as configure.py writes them. Needs
+what bench.py needs, cmake and ninja; it builds SDL from source.
+"""
+
+import argparse
+import json
+import os
+import re
+import shlex
+import subprocess
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[3]
+BENCH = Path("build/macos9/bench")
+SDL_URL, SDL_TAG = "https://github.com/libsdl-org/SDL", "release-3.4.16"
+SDL_OFF = ("SHARED TESTS TEST_LIBRARY GPU RENDER CAMERA X11 WAYLAND KMSDRM ALSA PULSEAUDIO PIPEWIRE JACK SNDIO HIDAPI "
+           "DBUS IBUS LIBUDEV VULKAN").split()
+X86 = ["clang", "--target=i686-linux-gnu", "-m32", "-msse2", "-mfpmath=sse",
+       "-idirafter", "/usr/include/x86_64-linux-gnu"]
+COMPILERS = {"ppc": ["powerpc-linux-gnu-gcc", "-mcpu=750"], "x86": X86}
+MAC_PREFIX = "port/macos9/include/halo_macos9_prefix.h"
+
+
+def sdl(target):
+    source = BENCH / "SDL3"
+    if not source.is_dir():
+        subprocess.check_call(["git", "clone", "-q", "--depth", "1", "--branch", SDL_TAG, SDL_URL, str(source)])
+    build = BENCH / target / "sdl"
+    if not (build / "libSDL3.a").exists():
+        compiler = COMPILERS[target]
+        subprocess.check_call(
+            ["cmake", "-S", str(source), "-B", str(build), "-G", "Ninja", "-DCMAKE_SYSTEM_NAME=Linux",
+             f"-DCMAKE_SYSTEM_PROCESSOR={'ppc' if target == 'ppc' else 'i686'}", f"-DCMAKE_C_COMPILER={compiler[0]}",
+             f"-DCMAKE_C_FLAGS={' '.join(compiler[1:])}", "-DCMAKE_BUILD_TYPE=Release", "-DSDL_STATIC=ON",
+             "-DSDL_UNIX_CONSOLE_BUILD=ON", *[f"-DSDL_{name}=OFF" for name in SDL_OFF]], stdout=subprocess.DEVNULL)
+        subprocess.check_call(["ninja", "-C", str(build)], stdout=subprocess.DEVNULL)
+    return source / "include", build / "libSDL3.a"
+
+
+def linux_units(release):
+    """(source, arguments) of the Linux build's units"""
+    options = ["--release"] if release else []
+    subprocess.check_call([sys.executable, "configure.py", "--lto=off", "--pgo=off", "--portable", *options],
+                          stdout=subprocess.DEVNULL)
+    generated = ["build/linux/halo_msvc_semantics.h", "build/linux/platform_msvc_semantics.h",
+                 "build/linux/generated/hud_hires_assets.c", "build/linux/generated/server_ui_assets.c"]
+    subprocess.check_call(["ninja", *generated], stdout=subprocess.DEVNULL)
+    found = {}
+    for entry in json.loads(subprocess.check_output(["ninja", "-t", "compdb"])):
+        if entry.get("output", "").startswith("build/linux/obj/") and entry["file"] != "tools/map_validate.c":
+            arguments = shlex.split(entry["command"])[1:]
+            found[entry["file"]] = arguments[:arguments.index("-c")]
+    return found
+
+
+def translate(target, arguments):
+    """the Linux build's arguments, for this compiler"""
+    out, skip = [], 0
+    for index, argument in enumerate(arguments):
+        if skip:
+            skip -= 1
+        elif argument in ("-MF", "-isystem"):
+            skip = 1
+        elif argument == "-MMD" or re.match(r"--(target|sysroot)|-m(32|arch)|-fstack-protector", argument):
+            pass
+        elif target == "ppc" and argument in ("-malign-double", "-Wno-error=incompatible-function-pointer-types",
+                                              "-freg-struct-return"):  # (Mac OS 9's ABI returns them in memory)
+            pass
+        elif target == "ppc" and argument == "port/linux/include/halo_linux_prefix.h":
+            # (MSVC's _itoa, not the glibc function of that name)
+            out += [MAC_PREFIX, "-D_itoa=halo_itoa", "-D_itow=halo_itow"]
+        else:
+            out.append(argument.replace("build/linux/", f"{BENCH}/{target}/")
+                       if target == "ppc" and "semantics" in argument else argument)
+    return out
+
+
+def semantics(target):
+    """bench.py's, for gcc: its static functions left out"""
+    for name, options in (("halo", ["--all-inlines", "--tags", "source", "--inlines", "source"]), ("platform", [])):
+        subprocess.check_call([sys.executable, "tools/linux_msvc_semantics.py", "--exclude-static", *options, "--inlines",
+                               "port/include/xdk", "--output", str(BENCH / target / f"{name}_msvc_semantics.h")])
+
+
+def build(target, release, jobs):
+    folder = BENCH / target
+    folder.mkdir(parents=True, exist_ok=True)
+    include, library = sdl(target)
+    semantics(target)
+    units = linux_units(release)
+    if target == "ppc":
+        units["port/macos9/src/msvc_gcc.c"] = ["-O2"]
+        # (graphics drivers' files: it finds glibc's open with dlsym, which a
+        # static program has not)
+        del units["port/linux/src/posix_trace_marker.c"]
+    objects = folder / ("release" if release else "debug")
+
+    def compile_unit(item):
+        source, arguments = item
+        output, depends = (objects / source).with_suffix(".o"), (objects / source).with_suffix(".d")
+        stamp = output.with_suffix(".args")
+        command = [*COMPILERS[target], *translate(target, arguments), "-w", "-isystem", str(include),
+                   *(["-fsigned-char", "-ffunction-sections", "-fdata-sections"]), "-MD", "-MF", str(depends),
+                   "-c", source, "-o", str(output)]
+        # (its inputs and its command unchanged: the object is kept)
+        if output.exists() and stamp.exists() and stamp.read_text() == " ".join(command):
+            made = output.stat().st_mtime
+            needs = re.sub(r"\\\n", " ", depends.read_text()).split(": ", 1)[1]
+            needs = [part.replace("\\ ", " ") for part in re.split(r"(?<!\\)\s+", needs.strip())]
+            if all(Path(part).exists() and Path(part).stat().st_mtime <= made
+                   for part in needs if "semantics.h" not in part):
+                return source, 0, "", str(output)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(command, capture_output=True, text=True)
+        if result.returncode == 0:
+            stamp.write_text(" ".join(command))
+        return source, result.returncode, result.stderr, str(output)
+
+    with ThreadPoolExecutor(jobs) as pool:
+        results = list(pool.map(compile_unit, units.items()))
+    failed = [(source, errors) for source, code, errors, _ in results if code]
+    for source, errors in failed:
+        print(f"{source}:", "\n".join(line for line in errors.splitlines() if "error" in line)[:600])
+    if failed:
+        return 1
+    program = folder / ("halo" if not release else "halo-release")
+    compiler = COMPILERS[target][:3] if target == "x86" else COMPILERS[target]
+    listing = objects / "objects.txt"
+    listing.write_text("\n".join(json.dumps(output) for *_, output in results))
+    code = subprocess.run([*compiler, *(["-static"] if target == "ppc" else []), "-no-pie", "-g", "-Wl,--gc-sections",
+                           "-o", str(program), f"@{listing}",
+                           str(library), "-lm", "-lpthread", "-ldl", *(["-latomic"] if target == "ppc" else [])], capture_output=True, text=True)
+    lines = [line for line in code.stderr.splitlines() if "statically linked" not in line and "In function" not in line]
+    print("\n".join(lines[:80]))
+    if code.returncode == 0:
+        print(program)
+    return code.returncode
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("targets", nargs="*", default=["ppc", "x86"], help="ppc, x86 (both)")
+    parser.add_argument("--release", action="store_true", help="without the game's assertions")
+    parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count())
+    args = parser.parse_args()
+    os.chdir(ROOT)
+    return max(build(target, args.release, args.jobs) for target in args.targets)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

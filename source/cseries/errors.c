@@ -195,7 +195,7 @@ static void write_to_debug_file(
 	prefix[0] = 0;
 	if (date || debug_file_port_repeat_count)
 	{
-		long timeptr;
+		time_t timeptr;
 		struct tm *_time;
 
 		time(&timeptr);

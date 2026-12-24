@@ -565,6 +565,8 @@ int server_map_header(const char *path, long *version, long *scenario_type)
 	unsigned char header[0x800];
 	FILE *file = fopen(path, "rb");
 	size_t read;
+	unsigned long signature, end_signature;
+	short type;
 
 	*version = 0;
 	*scenario_type = -1;
@@ -572,12 +574,15 @@ int server_map_header(const char *path, long *version, long *scenario_type)
 		return 0;
 	read = fread(header, 1, sizeof(header), file);
 	fclose(file);
-	/* ('head' and 'foot', little-endian; Halo PC's and Custom Edition's
-	headers end where the Xbox's does) */
-	if (read != sizeof(header) || memcmp(header, "daeh", 4) || memcmp(header + 0x7FC, "toof", 4))
+	/* ('head' and 'foot', in this machine's byte order, as its maps are; Halo
+	PC's and Custom Edition's headers end where the Xbox's does) */
+	memcpy(&signature, header, sizeof(signature));
+	memcpy(&end_signature, header + 0x7FC, sizeof(end_signature));
+	if (read != sizeof(header) || signature != 0x68656164 || end_signature != 0x666F6F74)
 		return 0;
-	*version = (long)(header[4] | header[5] << 8 | header[6] << 16 | (unsigned long)header[7] << 24);
-	*scenario_type = (long)(short)(header[0x60] | header[0x61] << 8);
+	memcpy(version, header + 4, sizeof(*version));
+	memcpy(&type, header + 0x60, sizeof(type));
+	*scenario_type = type;
 	return 1;
 }
 

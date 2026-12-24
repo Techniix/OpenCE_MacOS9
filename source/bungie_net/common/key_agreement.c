@@ -105,7 +105,15 @@ struct message_finalize_key_agreement
 union key_agreement_packet_value
 {
 	long value;
+#ifdef HALO_BIG_ENDIAN /* port: the low half of the long, wherever it is */
+	struct
+	{
+		short high_half;
+		short encoded;
+	};
+#else
 	short encoded;
+#endif
 };
 
 /* ---------- prototypes */

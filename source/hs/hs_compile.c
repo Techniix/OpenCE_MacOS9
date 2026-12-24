@@ -1561,6 +1561,8 @@ static boolean hs_parse_scenario_datum(
 			hs_compile_globals.compiled_source + expression->source_offset) == 0)
 		{
 			expression->data = element_index;
+			/* port: (where the types this parses have it) */
+			expression->short_value = element_index;
 			result = TRUE;
 			break;
 		}

@@ -67,6 +67,11 @@ void byte_swap_message_header(
 
 	match_assert("c:\\halo\\SOURCE\\bungie_net\\common\\message_header.c", 80, header);
 
+#ifdef HALO_BIG_ENDIAN
+	/* port: the network's order is this machine's */
+	return;
+#endif
+
 	if (byte_order == _byte_order_network)
 	{
 		value = *header;

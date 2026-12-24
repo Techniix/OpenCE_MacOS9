@@ -341,17 +341,15 @@ enum
 /* a map file's cache version, by its header; 0 if it is not a cache file */
 static long map_file_version(const char *path)
 {
-	unsigned char header[8];
+	unsigned long header[2];
 	FILE *file = fopen(path, "rb");
 	long version = 0;
 
 	if (!file)
 		return 0;
-	if (fread(header, 1, sizeof(header), file) == sizeof(header) &&
-		(header[0] | header[1] << 8 | header[2] << 16 | (unsigned long)header[3] << 24) == MAP_HEADER_SIGNATURE)
-	{
-		version = (long)(header[4] | header[5] << 8 | header[6] << 16 | (unsigned long)header[7] << 24);
-	}
+	/* (in this machine's byte order, as its maps are) */
+	if (fread(header, 1, sizeof(header), file) == sizeof(header) && header[0] == MAP_HEADER_SIGNATURE)
+		version = (long)header[1];
 	fclose(file);
 	return version;
 }

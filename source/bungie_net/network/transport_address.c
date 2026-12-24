@@ -181,10 +181,10 @@ char const *transport_address_to_string(
 	{
 		unsigned char bytes[4];
 
-		bytes[0] = addr->address.bytes[3];
-		bytes[1] = addr->address.bytes[2];
-		bytes[2] = addr->address.bytes[1];
-		bytes[3] = addr->address.bytes[0];
+		bytes[0] = (unsigned char)(addr->address.long_words[0] >> 24);
+		bytes[1] = (unsigned char)(addr->address.long_words[0] >> 16);
+		bytes[2] = (unsigned char)(addr->address.long_words[0] >> 8);
+		bytes[3] = (unsigned char)(addr->address.long_words[0] >> 0);
 		log_address(bytes, 4, (word)addr->port, transport_address_string, NUMBEROF(transport_address_string));
 	}
 	else if (addr->address_length == IPV6_ADDRESS_LENGTH)
