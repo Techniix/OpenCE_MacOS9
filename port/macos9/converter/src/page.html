@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Halo Disc to Mac</title>
+<link rel="icon" href="{{icon}}">
+<style>
+{{fonts}}
+{{style}}
+</style>
+</head>
+<body>
+<main id="app" data-stage="empty">
+	<section class="source" aria-label="Your disc">
+		<div class="disc" id="disc">
+			<svg viewBox="-200 -200 400 400" aria-hidden="true">
+				<g id="arcs"></g>
+			</svg>
+			<div class="hub"><strong id="hub-main"></strong><span id="hub-note"></span></div>
+		</div>
+		<p class="source-name" id="source-name"></p>
+	</section>
+
+	<section class="work">
+		<div class="stage" data-for="empty">
+			<h1>Put your Halo disc on a Mac</h1>
+			<p class="lead">A Power Mac reads numbers in the opposite order from an Xbox. This turns the disc's maps around and makes CDs that Mac OS 9 can open{{with-game}}. It all happens on this computer.</p>
+			<div class="actions">
+				<button class="main" id="pick-image">Choose disc image</button>
+				<button class="other" id="pick-folder">Choose maps folder</button>
+			</div>
+			<p class="fine">Use an image (.iso) of your own Xbox disc, or the maps folder copied from it. You can also drop either one anywhere on this page.</p>
+			<p class="problem" id="empty-problem" role="alert"></p>
+		</div>
+
+		<div class="stage" data-for="ready">
+			<h2 id="ready-title"></h2>
+			<div class="lists" id="lists"></div>
+			<p class="caution" id="caution"></p>
+			<fieldset class="kinds" id="kinds">
+				<legend>What to make</legend>
+				<label><input type="radio" name="kind" value="cds" checked><span><b id="cds-name">CDs</b>To burn, then copy to the Mac's hard disk.</span></label>
+				<label><input type="radio" name="kind" value="image"><span><b>One disk image</b>For a DVD, a big removable disk, or an emulator.</span></label>
+				<label><input type="radio" name="kind" value="maps"><span><b>Only the maps</b>For a Mac that has the game already.</span></label>
+			</fieldset>
+			<details>
+				<summary>Advanced</summary>
+				<div class="settings">
+					<label>CD size<select id="cd-size"><option value="700">700 MB, 80 minutes</option><option value="650">650 MB, 74 minutes</option></select></label>
+					<label>Name of the disc<input id="volume-name" type="text" maxlength="24" value="OpenCE Halo" spellcheck="false"></label>
+					<label>Maps at a time<select id="threads"></select></label>
+					<label class="check"><input type="checkbox" id="packed" checked>Keep the maps compressed, as on the disc. Without it they take more room and load sooner on a slow Mac.</label>
+					<label class="check" id="with-game-row"><input type="checkbox" id="with-game" checked>Put the game itself on the disc.</label>
+				</div>
+				<p class="fine">The same from a command line, with Node.js and the converter's folder:</p>
+				<pre id="command"></pre>
+			</details>
+			<div class="actions">
+				<button class="main" id="start"></button>
+				<button class="plain" id="another">Choose another disc</button>
+			</div>
+		</div>
+
+		<div class="stage" data-for="busy">
+			<h2 id="busy-title" aria-live="polite"></h2>
+			<p class="lead" id="busy-note"></p>
+			<div class="actions"><button class="other" id="cancel">Stop</button></div>
+		</div>
+
+		<div class="stage" data-for="done">
+			<h2 id="done-title"></h2>
+			<ul class="results" id="results"></ul>
+			<p class="problem" id="done-problem" role="alert"></p>
+			<ol class="steps" id="steps"></ol>
+			<div class="actions"><button class="plain" id="again">Make something else</button></div>
+		</div>
+	</section>
+</main>
+<footer>Part of <a href="https://github.com/Techniix/OpenCE_MacOS9">OpenCE for Mac OS 9</a>. The layouts of the maps are from <a href="https://github.com/SnowyMouse/invader">Invader</a>.</footer>
+<input type="file" id="image-input" accept=".iso,.xiso,.img,.map" multiple hidden>
+<input type="file" id="folder-input" webkitdirectory hidden>
+<script>
+{{script}}
+</script>
+</body>
+</html>

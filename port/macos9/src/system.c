@@ -14,6 +14,7 @@ after a crash too.
 #include <errno.h>
 #include <reent.h>
 #include <signal.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/time.h>
@@ -22,6 +23,7 @@ after a crash too.
 #include <unistd.h>
 
 #include <Multiverse.h>
+#include <SDL3/SDL.h>
 
 #include "pthread.h"
 #include "posix.h"
@@ -269,6 +271,26 @@ gives those 96 bytes of the 206 they are, and QuickDraw writes the rest over the
 memory after the program's */
 QDGlobals qd = { { 0 }, 1 };
 
+/* opened on a CD, the game cannot keep its settings and saved games beside
+itself, and waits for ever for them */
+static void stop_on_a_locked_disk(void)
+{
+	static const char trial[] = "Halo Trial";
+	FILE *file = fopen(trial, "w");
+
+	if (file)
+	{
+		fclose(file);
+		remove(trial);
+		return;
+	}
+	if (errno != EROFS)
+		return;
+	SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo", "Halo cannot run from this disk: it is locked, and the game keeps "
+		"its settings and saved games beside itself.\n\nDrag the OpenCE Halo folder to your hard disk, and open Halo there.", NULL);
+	ExitToShell();
+}
+
 /* first of all: the Toolbox, the program's memory, and the settings that say
 where its files are (beside it). It has no command line and no environment */
 void macos9_system_start(void)
@@ -285,6 +307,7 @@ void macos9_system_start(void)
 	InitDialogs(NULL);
 	InitCursor();
 	FlushEvents(everyEvent, 0);
+	stop_on_a_locked_disk();
 	setenv("HALO_DATA_ROOT", ".", 0);
 	setenv("HALO_SAVE_ROOT", "./Saved Games", 0);
 	setenv("HALO_CONFIG_FILE", "./config.toml", 0);
