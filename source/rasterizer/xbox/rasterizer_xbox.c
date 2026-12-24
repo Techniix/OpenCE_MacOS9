@@ -386,6 +386,7 @@ symbols in this file:
 /* ---------- headers */
 
 #include "cseries.h"
+#include "../../../port/include/halo_byte_order.h"
 #include "bitmaps/bitmap_group.h"
 #include "bitmaps/bitmap_group_internal.h"
 #include "bitmaps/bitmaps.h"
@@ -3626,8 +3627,8 @@ static void rasterizer_filthy_bitmap_defaults_initialize(
 		default_3d_hardware_format &&
 		default_cm_hardware_format)
 	{
-		pixels[0] = DEFAULT_BITMAP_PIXEL0;
-		pixels[1] = DEFAULT_BITMAP_PIXEL1;
+		pixels[0] = HALO_TEXEL_SHORT(DEFAULT_BITMAP_PIXEL0);
+		pixels[1] = HALO_TEXEL_SHORT(DEFAULT_BITMAP_PIXEL1);
 		result = IDirect3DTexture8_LockRect(
 			default_2d_hardware_format,
 			0,

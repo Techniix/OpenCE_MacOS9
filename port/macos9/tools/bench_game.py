@@ -24,7 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[3]
 BENCH = Path("build/macos9/bench")
 SDL_URL, SDL_TAG = "https://github.com/libsdl-org/SDL", "release-3.4.16"
-SDL_OFF = ("SHARED TESTS TEST_LIBRARY GPU RENDER CAMERA X11 WAYLAND KMSDRM ALSA PULSEAUDIO PIPEWIRE JACK SNDIO HIDAPI "
+SDL_OFF = ("SHARED TESTS TEST_LIBRARY GPU RENDER CAMERA X11 WAYLAND KMSDRM ALSA PULSEAUDIO PIPEWIRE JACK SNDIO HIDAPI ALTIVEC "
            "DBUS IBUS LIBUDEV VULKAN").split()
 X86 = ["clang", "--target=i686-linux-gnu", "-m32", "-msse2", "-mfpmath=sse",
        "-idirafter", "/usr/include/x86_64-linux-gnu"]
@@ -96,7 +96,7 @@ def semantics(target):
                                "port/include/xdk", "--output", str(BENCH / target / f"{name}_msvc_semantics.h")])
 
 
-def build(target, release, jobs):
+def build(target, release, jobs, retro=False):
     folder = BENCH / target
     folder.mkdir(parents=True, exist_ok=True)
     include, library = sdl(target)
@@ -121,6 +121,17 @@ def build(target, release, jobs):
         # static program has not)
         del units["port/linux/src/posix_trace_marker.c"]
     objects = folder / ("release" if release else "debug")
+    if retro:
+        # (port/retro_gl for the OpenGL 4.5 renderer, as port/macos9/build.py)
+        import importlib.util
+        spec = importlib.util.spec_from_file_location("mac_build", "port/macos9/build.py")
+        mac = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mac)
+        layer = [*units["port/linux/src/xinput_sdl.c"], "-Iport/retro_gl/include"]
+        for name in mac.RETRO_GL_REPLACED:
+            del units[f"port/linux/src/{name}"]
+        for source in [*Path("port/retro_gl/src").glob("*.c"), Path("port/macos9/tools/gl_recorder.c")]:
+            units[str(source)] = layer
 
     def compile_unit(item):
         source, arguments = item
@@ -150,12 +161,15 @@ def build(target, release, jobs):
         print(f"{source}:", "\n".join(line for line in errors.splitlines() if "error" in line)[:600])
     if failed:
         return 1
-    program = folder / ("halo" if not release else "halo-release")
+    program = folder / ("halo-retro" if retro else "halo" if not release else "halo-release")
     compiler = COMPILERS[target][:3] if target == "x86" else COMPILERS[target]
-    listing = objects / "objects.txt"
+    listing = objects / f"{program.name}.txt"
     listing.write_text("\n".join(json.dumps(output) for *_, output in results))
     code = subprocess.run([*compiler, *(["-static"] if target == "ppc" else []), "-no-pie", "-g", "-Wl,--gc-sections", "-Wl,--wrap=objects_update",
                            # (SDL's waits too: port/macos9/src/threads.c)
+                           *([f"-Wl,--wrap=SDL_{name}" for name in ("GL_GetProcAddress", "CreateWindow", "GL_CreateContext",
+                                                                     "GL_MakeCurrent", "GL_SetSwapInterval", "GL_SwapWindow")]
+                             if retro else []),
                            *(["-Wl,--wrap=SDL_Delay", "-Wl,--wrap=SDL_DelayPrecise"] if target == "ppc" else []),
                            "-o", str(program), f"@{listing}",
                            str(library), "-lm", "-lpthread", "-ldl", *(["-latomic"] if target == "ppc" else [])], capture_output=True, text=True)
@@ -170,10 +184,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("targets", nargs="*", default=["ppc", "x86"], help="ppc, x86 (both)")
     parser.add_argument("--release", action="store_true", help="without the game's assertions")
+    parser.add_argument("--retro", action="store_true",
+                        help="with the OpenGL 1.1 renderer, written down (gl_recorder.c, gl_replay.c): halo-retro")
     parser.add_argument("-j", "--jobs", type=int, default=os.cpu_count())
     args = parser.parse_args()
     os.chdir(ROOT)
-    return max(build(target, args.release, args.jobs) for target in args.targets)
+    return max(build(target, args.release, args.jobs, args.retro) for target in args.targets)
 
 
 if __name__ == "__main__":

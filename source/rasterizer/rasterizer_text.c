@@ -64,6 +64,7 @@ symbols in this file:
 /* ---------- headers */
 
 #include "cseries/cseries.h"
+#include "../../port/include/halo_byte_order.h"
 #include "cseries/errors.h"
 #include "bitmaps/bitmap_group.h"
 #include "bitmaps/bitmaps.h"
@@ -1216,11 +1217,12 @@ cache_hardware_format_character(
 				if (y < padding || y >= padding + font_character->bitmap_height ||
 					x < padding || x >= padding + font_character->bitmap_width)
 				{
-					*destination++ = 0x0FFF;
+					*destination++ = HALO_TEXEL_SHORT(0x0FFF);
 				}
 				else
 				{
-					*destination++ = (word)((*source++ << 8) | 0x0FFF);
+					*destination++ = HALO_TEXEL_SHORT((*source << 8) | 0x0FFF);
+					source++;
 				}
 			}
 		}

@@ -95,7 +95,10 @@ void coop_yield(void)
 
 /* ---------- ucontext */
 
+#include <sched.h>
+#include <sys/syscall.h>
 #include <ucontext.h>
+#include <unistd.h>
 
 static ucontext_t main_context;
 static struct coop_thread *threads;
@@ -136,6 +139,13 @@ static void thread_main(void)
 		switch_to(next_thread());
 }
 
+/* (SDL's sound runs on a real thread here, which must not take the turn of
+one of these: Mac OS 9 has none such) */
+static int thread_foreign(void)
+{
+	return syscall(SYS_gettid) != getpid();
+}
+
 static int thread_begin(struct coop_thread *thread, unsigned long stack_size)
 {
 	ucontext_t *context = calloc(1, sizeof(*context));
@@ -153,7 +163,10 @@ static int thread_begin(struct coop_thread *thread, unsigned long stack_size)
 
 void coop_yield(void)
 {
-	switch_to(next_thread());
+	if (thread_foreign())
+		usleep(200);
+	else
+		switch_to(next_thread());
 }
 
 #endif

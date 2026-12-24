@@ -155,6 +155,7 @@ void retro_vertex_fetch(const struct retro_vertex_element *element, const unsign
 	const float *floats = (const float *)source;
 	const short *shorts = (const short *)source;
 	int count = 0, index;
+	DWORD packed;
 
 	value[0] = value[1] = value[2] = 0.0f;
 	value[3] = 1.0f;
@@ -165,11 +166,12 @@ void retro_vertex_fetch(const struct retro_vertex_element *element, const unsign
 	case D3DVSDT_FLOAT3: case D3DVSDT_FLOAT2H: count = 3; break;
 	case D3DVSDT_FLOAT4: count = 4; break;
 	case D3DVSDT_D3DCOLOR:
-		/* (B, G, R, A in memory; x is red) */
-		value[0] = source[2] * (1.0f / 255.0f);
-		value[1] = source[1] * (1.0f / 255.0f);
-		value[2] = source[0] * (1.0f / 255.0f);
-		value[3] = source[3] * (1.0f / 255.0f);
+		/* (a long, alpha in its high byte; x is red) */
+		memcpy(&packed, source, sizeof(packed));
+		value[0] = (packed >> 16 & 0xff) * (1.0f / 255.0f);
+		value[1] = (packed >> 8 & 0xff) * (1.0f / 255.0f);
+		value[2] = (packed & 0xff) * (1.0f / 255.0f);
+		value[3] = (packed >> 24) * (1.0f / 255.0f);
 		return;
 	case D3DVSDT_SHORT1: case D3DVSDT_SHORT2: case D3DVSDT_SHORT3: case D3DVSDT_SHORT4:
 		count = element->type == D3DVSDT_SHORT1 ? 1 : element->type == D3DVSDT_SHORT2 ? 2 :
@@ -195,12 +197,12 @@ void retro_vertex_fetch(const struct retro_vertex_element *element, const unsign
 		return;
 	case D3DVSDT_NORMPACKED3:
 	{
-		DWORD packed = (DWORD)source[0] | ((DWORD)source[1] << 8) | ((DWORD)source[2] << 16) |
-			((DWORD)source[3] << 24);
-		long x = (long)(packed << 21) >> 21;
-		long y = (long)(packed << 10) >> 21;
-		long z = (long)packed >> 22;
+		long x, y, z;
 
+		memcpy(&packed, source, sizeof(packed));
+		x = (long)(packed << 21) >> 21;
+		y = (long)(packed << 10) >> 21;
+		z = (long)packed >> 22;
 		value[0] = x / 1023.0f;
 		value[1] = y / 1023.0f;
 		value[2] = z / 511.0f;

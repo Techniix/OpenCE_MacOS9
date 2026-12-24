@@ -490,7 +490,7 @@ static void unit_texture(int unit, int stage, const struct retro_texture *textur
 {
 	const DWORD *state = D3D__TextureState[stage];
 	BOOL linear = state[D3DTSS_MAGFILTER] != D3DTEXF_POINT;
-	BOOL mip = state[D3DTSS_MIPFILTER] != D3DTEXF_NONE;
+	BOOL mip = state[D3DTSS_MIPFILTER] != D3DTEXF_NONE && texture->has_mipmaps;
 
 	unit_select(unit);
 	RGL.rgl_glEnable(RGL_TEXTURE_2D);

@@ -172,6 +172,7 @@ symbols in this file:
 /* ---------- headers */
 
 #include "interface/progress_bar.h"
+#include "../../port/include/halo_byte_order.h"
 #include "cache/cache_files.h"
 /* The January object retains out-of-line copies of the D3D and D3DX inline
  * wrappers.  The stock XDK definitions of D3DINLINE (static __forceinline) and
@@ -1532,7 +1533,7 @@ void tgaLoadImageData(
 
 			fread(color, 1, 3, file);
 			intensity= color[0];
-			*pixel= ((intensity<<9) | (intensity & ~1))<<7 | intensity>>2;
+			*pixel= HALO_TEXEL_LONG(((intensity<<9) | (intensity & ~1))<<7 | intensity>>2);
 			pixel++;
 		}
 	}

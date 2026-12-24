@@ -111,6 +111,9 @@ struct retro_texture
 	float coordinate_scale[2];
 	/* it has transparent or partly transparent texels */
 	int has_alpha;
+	/* it has all its levels: OpenGL takes a mipmap filter on a texture
+	without them for no texture at all, and draws white */
+	int has_mipmaps;
 };
 
 /* the OpenGL texture for a Direct3D texture header (and the palette of a

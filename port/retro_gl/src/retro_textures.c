@@ -703,6 +703,7 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 	}
 	alpha = alpha_kind(rgba, fit_width * fit_height);
 	entry->texture.has_alpha = alpha != 0;
+	entry->texture.has_mipmaps = description->levels > 1;
 	if (!entry->texture.name)
 		RGL.rgl_glGenTextures(1, &entry->texture.name);
 	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, entry->texture.name);
@@ -734,6 +735,7 @@ int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, 
 			result->coordinate_scale[0] = description.linear ? 1.0f / (float)description.width : 1.0f;
 			result->coordinate_scale[1] = description.linear ? 1.0f / (float)description.height : 1.0f;
 			result->has_alpha = TRUE;
+			result->has_mipmaps = TRUE;
 			return TRUE;
 		}
 	}
