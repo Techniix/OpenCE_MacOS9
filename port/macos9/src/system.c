@@ -217,9 +217,12 @@ int pause(void)
 
 /* ---------- the process */
 
+void macos9_screen_restore(void);
+
 void _exit(int status)
 {
 	(void)status;
+	macos9_screen_restore();
 	ExitToShell();
 	for (;;)
 		;

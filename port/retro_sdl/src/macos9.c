@@ -456,6 +456,39 @@ static void menu_bar_show(bool shown)
 	}
 }
 
+/* the Palette Manager's (InterfaceLib has them; the toolchain's headers not) */
+extern pascal short HasDepth(GDHandle device, short depth, short which, short flags);
+extern pascal OSErr SetDepth(GDHandle device, short depth, short which, short flags);
+
+/* the screen's colors as they were, once changed */
+static short desktop_depth;
+
+/* millions of colors while the game runs: with thousands on the screen the
+cards give a depth buffer of 16 bits and no stencil */
+static void screen_colors(void)
+{
+	GDHandle device = GetMainDevice();
+	short depth = (**(**device).gdPMap).pixelSize;
+
+	if (depth >= 32 || !HasDepth(device, 32, 1, 1))
+		return;
+	if (SetDepth(device, 32, 1, 1) == noErr)
+	{
+		desktop_depth = depth;
+		platform_log("the screen was put from %d to 32 bits a pixel", depth);
+	}
+}
+
+/* the screen as it was found: also where the program ends without closing
+its window (port/macos9/src/system.c) */
+void macos9_screen_restore(void)
+{
+	menu_bar_show(true);
+	if (desktop_depth)
+		SetDepth(GetMainDevice(), desktop_depth, 1, 1);
+	desktop_depth = 0;
+}
+
 /* the window made at its place: with a title bar, or the whole screen */
 static bool window_open(SDL_Window *window, const Rect *bounds, bool fullscreen)
 {
@@ -520,6 +553,8 @@ SDL_Window *SDL_CreateWindow(const char *title, int width, int height, SDL_Windo
 		SDL_SetError("out of memory");
 		return NULL;
 	}
+	if (flags & SDL_WINDOW_OPENGL)
+		screen_colors();
 	if (fixed)
 		sscanf(fixed, "%dx%d", &width, &height);
 	SDL_GetDisplayUsableBounds(1, &usable);
@@ -550,7 +585,8 @@ void SDL_DestroyWindow(SDL_Window *window)
 {
 	if (!window)
 		return;
-	menu_bar_show(true);
+	macos9_screen_restore();
+	window->relative = false;
 	SDL_ShowCursor();
 	DisposeWindow(window->handle);
 	SDL_DestroyProperties(window->properties);
@@ -669,6 +705,20 @@ struct SDL_Cursor
 
 static bool cursor_shown = true;
 
+/* (relative mouse mode hides the pointer whatever was asked, as SDL's) */
+static void cursor_apply(bool shown)
+{
+	static bool applied = true;
+
+	if (shown == applied)
+		return;
+	if (shown)
+		ShowCursor();
+	else
+		HideCursor();
+	applied = shown;
+}
+
 /* the pointer put at a place of the screen: the system's own variables of
 where the mouse is, and that it moved */
 static void pointer_move(Point place)
@@ -701,6 +751,7 @@ bool SDL_SetWindowRelativeMouseMode(SDL_Window *window, bool enabled)
 	if (enabled && !window->relative)
 		pointer_move_in(window, window_center(window));
 	window->relative = enabled;
+	cursor_apply(cursor_shown && !enabled);
 	return true;
 }
 
@@ -755,17 +806,15 @@ bool SDL_SetCursor(SDL_Cursor *cursor)
 
 bool SDL_ShowCursor(void)
 {
-	if (!cursor_shown)
-		ShowCursor();
 	cursor_shown = true;
+	cursor_apply(!the_window || !the_window->relative);
 	return true;
 }
 
 bool SDL_HideCursor(void)
 {
-	if (cursor_shown)
-		HideCursor();
 	cursor_shown = false;
+	cursor_apply(false);
 	return true;
 }
 
@@ -1040,7 +1089,7 @@ bool SDL_HasScreenKeyboardSupport(void)
 enum
 {
 	AGL_NONE = 0, AGL_RGBA = 4, AGL_DOUBLEBUFFER = 5, AGL_RED_SIZE = 8, AGL_GREEN_SIZE = 9, AGL_BLUE_SIZE = 10,
-	AGL_ALPHA_SIZE = 11, AGL_DEPTH_SIZE = 12, AGL_STENCIL_SIZE = 13, AGL_NO_RECOVERY = 72, AGL_ACCELERATED = 73,
+	AGL_ALPHA_SIZE = 11, AGL_PIXEL_SIZE = 50, AGL_DEPTH_SIZE = 12, AGL_STENCIL_SIZE = 13, AGL_NO_RECOVERY = 72, AGL_ACCELERATED = 73,
 	AGL_SWAP_INTERVAL = 222,
 };
 
@@ -1050,6 +1099,7 @@ typedef struct agl_context_record *agl_context;
 #define AGL_FUNCTIONS(X) \
 	X(agl_format, aglChoosePixelFormat, (const void *devices, int count, const int *attributes)) \
 	X(void, aglDestroyPixelFormat, (agl_format format)) \
+	X(unsigned char, aglDescribePixelFormat, (agl_format format, int attribute, int *value)) \
 	X(agl_context, aglCreateContext, (agl_format format, agl_context share)) \
 	X(unsigned char, aglDestroyContext, (agl_context context)) \
 	X(unsigned char, aglSetDrawable, (agl_context context, CGrafPtr drawable)) \
@@ -1145,35 +1195,53 @@ SDL_GLContext SDL_GL_CreateContext(SDL_Window *window)
 {
 	int depth = hint_number(RETRO_SDL_HINT_GL_MINIMUM_DEPTH, gl_attributes.depth);
 	int stencil = hint_number(RETRO_SDL_HINT_GL_MINIMUM_STENCIL, gl_attributes.stencil);
+	static const struct
+	{
+		bool depth, stencil, accelerated;
+		int pixel;
+	} tries[] =
+	{
+		{ true, true, true, 0 }, { true, true, true, 32 }, { true, false, true, 0 }, { true, false, true, 32 },
+		{ false, true, true, 0 }, { false, false, true, 0 }, { false, false, false, 0 },
+	};
 	agl_format format = NULL;
 	int attempt;
 
 	if (!window || !opengl_load())
 		return NULL;
-	/* the card's, with what was asked; with a depth of 16 bits and any
-	stencil; then whatever draws, Apple's software among it */
-	for (attempt = 0; attempt < 4 && !format; attempt++)
+	/* the card's, with what was asked; then with less, whichever the card
+	has: depth is missed more than the stencil. Then whatever draws, Apple's
+	software among it */
+	for (attempt = 0; attempt < (int)(sizeof(tries) / sizeof(*tries)) && !format; attempt++)
 	{
-		int attributes[24], count = 0;
+		int attributes[24], count = 0, found_depth = 0, found_stencil = 0;
 
 		attributes[count++] = AGL_RGBA;
 		attributes[count++] = AGL_DOUBLEBUFFER;
 		attributes[count++] = AGL_DEPTH_SIZE;
-		attributes[count++] = attempt == 0 ? depth : 16;
-		if (attempt == 0 || attempt == 1)
+		attributes[count++] = tries[attempt].depth ? depth : 16;
+		if (tries[attempt].stencil)
 		{
 			attributes[count++] = AGL_STENCIL_SIZE;
-			attributes[count++] = attempt == 0 ? stencil : 1;
+			attributes[count++] = stencil ? stencil : 1;
 		}
-		if (attempt < 3)
+		if (tries[attempt].pixel)
+		{
+			attributes[count++] = AGL_PIXEL_SIZE;
+			attributes[count++] = tries[attempt].pixel;
+		}
+		if (tries[attempt].accelerated)
 		{
 			attributes[count++] = AGL_ACCELERATED;
 			attributes[count++] = AGL_NO_RECOVERY;
 		}
 		attributes[count] = AGL_NONE;
 		format = p_aglChoosePixelFormat(NULL, 0, attributes);
-		if (format && attempt)
-			platform_log("OpenGL: pixel format %d of 4", attempt + 1);
+		if (!format)
+			continue;
+		p_aglDescribePixelFormat(format, AGL_DEPTH_SIZE, &found_depth);
+		p_aglDescribePixelFormat(format, AGL_STENCIL_SIZE, &found_stencil);
+		platform_log("OpenGL: pixel format %d: depth %d, stencil %d", attempt + 1, found_depth, found_stencil);
 	}
 	the_context = format ? p_aglCreateContext(format, NULL) : NULL;
 	if (format)
@@ -1290,11 +1358,10 @@ bool SDL_ShowMessageBox(const SDL_MessageBoxData *data, int *button)
 		else if (data->buttons[index].flags & SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT)
 			parameters.cancel_button = (short)(index + 1);
 	}
-	SDL_ShowCursor();
+	cursor_apply(true);
 	InitCursor();
 	error = StandardAlert(0, title, message, &parameters, &hit);
-	if (!shown)
-		SDL_HideCursor();
+	cursor_apply(shown && (!the_window || !the_window->relative));
 	if (error != noErr)
 		return SDL_SetError("cannot show an alert (error %d)", error);
 	if (button)

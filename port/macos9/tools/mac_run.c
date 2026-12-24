@@ -644,7 +644,7 @@ static word (*vectors)[2];
 
 static const char *agl_names[] =
 {
-	"aglChoosePixelFormat", "aglDestroyPixelFormat", "aglCreateContext", "aglDestroyContext", "aglSetDrawable",
+	"aglChoosePixelFormat", "aglDestroyPixelFormat", "aglDescribePixelFormat", "aglCreateContext", "aglDestroyContext", "aglSetDrawable",
 	"aglUpdateContext", "aglSetCurrentContext", "aglSwapBuffers", "aglSetInteger", "aglGetError",
 };
 
@@ -716,6 +716,8 @@ static word agl_call(const char *name, struct call *call)
 		record_begin();
 	else if (!strcmp(name, "aglSetDrawable") && call->r[1] != (word)window_record)
 		die("OpenGL is given something that is not the window");
+	else if (!strcmp(name, "aglDescribePixelFormat"))
+		*(word *)call->r[2] = call->r[1] == 12 ? 24 : 8;
 	else if (!strcmp(name, "aglGetError"))
 		return 0;
 	return 1;
@@ -1010,6 +1012,10 @@ word mac_call(word number, struct call *call)
 		return channel.count = 0;
 
 	/* windows and events */
+	if (IS("HasDepth"))
+		return 1;
+	if (IS("SetDepth"))
+		return AT(short, pixels_record, 32) = (short)r[1], 0;
 	if (IS("GetMainDevice"))
 		return (word)&device_pointer;
 	if (IS("NewCWindow"))

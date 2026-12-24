@@ -566,6 +566,22 @@ static void unit_multiply(int unit, int parts, int scale)
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
 }
 
+/* a unit's addition, the alpha multiplied: what GL_ADD is, spelled out, as
+ATI's driver for Mac OS 9 draws GL_ADD's alpha wrong on the second unit */
+static void unit_add(void)
+{
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_COMBINE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_RGB, RGL_ADD);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_RGB, RGL_TEXTURE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_RGB, RGL_SRC_COLOR);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_RGB, RGL_PREVIOUS);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_RGB_SCALE, 1);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_ALPHA, RGL_MODULATE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_ALPHA, RGL_TEXTURE);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_ALPHA, RGL_SRC_ALPHA);
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
+}
+
 /* how much brighter the shader is with its textures at half than its white
 result times those halves, which is what the units draw: 1 or 2 (the most any of its blends
 gives; what seems more is the white result, cut off at 1) */
@@ -669,6 +685,8 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 				continue;
 			}
 			unit_texture(unit, stage, &texture, pass == _stage_add ? RGL_ADD : RGL_MODULATE);
+			if (pass == _stage_add && retro_gl_capabilities.env_combine)
+				unit_add();
 			setup->unit_stage[unit] = stage;
 			setup->texture_scale[unit][0] = texture.coordinate_scale[0];
 			setup->texture_scale[unit][1] = texture.coordinate_scale[1];

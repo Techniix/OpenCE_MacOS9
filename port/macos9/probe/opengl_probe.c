@@ -72,7 +72,21 @@ enum
 	X(void, glTexCoord2f, (float s, float t)) \
 	X(void, glVertex2f, (float x, float y)) \
 	X(void, glReadPixels, (int x, int y, int width, int height, unsigned format, unsigned type, void *pixels)) \
-	X(void, glFinish, (void))
+	X(void, glFinish, (void)) \
+	X(unsigned char, aglDescribePixelFormat, (agl_format format, int attribute, int *value)) \
+	X(agl_format, aglNextPixelFormat, (agl_format format)) \
+	X(void, glClearDepth, (double depth)) \
+	X(void, glDepthFunc, (unsigned function)) \
+	X(void, glDepthMask, (unsigned char write)) \
+	X(void, glDepthRange, (double near_value, double far_value)) \
+	X(void, glScissor, (int x, int y, int width, int height)) \
+	X(void, glColor4ub, (unsigned char red, unsigned char green, unsigned char blue, unsigned char alpha)) \
+	X(void, glVertex4f, (float x, float y, float z, float w)) \
+	X(void, glEnableClientState, (unsigned array)) \
+	X(void, glDisableClientState, (unsigned array)) \
+	X(void, glVertexPointer, (int size, unsigned type, int stride, const void *pointer)) \
+	X(void, glColorPointer, (int size, unsigned type, int stride, const void *pointer)) \
+	X(void, glDrawElements, (unsigned mode, int count, unsigned type, const void *indices))
 
 #define X(type, name, parameters) static type (*p_##name) parameters;
 FUNCTIONS(X)
@@ -244,6 +258,120 @@ static void check(const char *name, int red, int green, int blue, int want_red, 
 	}
 }
 
+/* ---------- the depth buffer */
+
+struct depth_vertex
+{
+	float position[4];
+	unsigned char color[4];
+};
+
+/* a square of one depth over the window, drawn as the game's: clip space,
+through the arrays (or not) */
+static void depth_square(float z, float w, int arrays, const unsigned char *color)
+{
+	static const float corners[4][2] = {{-1, -1}, {1, -1}, {-1, 1}, {1, 1}};
+	static const unsigned short indices[4] = {0, 1, 2, 3};
+	static struct depth_vertex vertices[4];
+	int i;
+
+	for (i = 0; i < 4; i++)
+	{
+		vertices[i].position[0] = corners[i][0] * w;
+		vertices[i].position[1] = corners[i][1] * w;
+		vertices[i].position[2] = z * w;
+		vertices[i].position[3] = w;
+		memcpy(vertices[i].color, color, 4);
+	}
+	if (arrays)
+	{
+		p_glEnableClientState(0x8074); /* GL_VERTEX_ARRAY */
+		p_glEnableClientState(0x8076); /* GL_COLOR_ARRAY */
+		p_glVertexPointer(4, 0x1406, sizeof(*vertices), vertices->position);
+		p_glColorPointer(4, 0x1401, sizeof(*vertices), vertices->color);
+		p_glDrawElements(5, 4, 0x1403, indices);
+		p_glDisableClientState(0x8074);
+		p_glDisableClientState(0x8076);
+		return;
+	}
+	p_glBegin(5);
+	for (i = 0; i < 4; i++)
+	{
+		p_glColor4ub(color[0], color[1], color[2], color[3]);
+		p_glVertex4f(vertices[i].position[0], vertices[i].position[1], vertices[i].position[2], vertices[i].position[3]);
+	}
+	p_glEnd();
+}
+
+/* a green square before the cleared depth must show, and a red one behind
+it must not */
+static void depth_check(const char *name, float w, int arrays, int scissor, int range, float near_z, float far_z)
+{
+	static const unsigned char green[4] = {0, 200, 0, 255}, red[4] = {200, 0, 0, 255};
+	unsigned char pixel[4] = {0, 0, 0, 0};
+	int passed;
+
+	p_glDepthMask(1);
+	p_glClearDepth(1.0);
+	if (scissor)
+	{
+		p_glScissor(0, 0, 64, 64);
+		p_glEnable(0x0C11);
+	}
+	p_glClear(GL_COLOR_BUFFER_BIT | 0x100);
+	if (range)
+		p_glDepthRange(0.0, 1.0);
+	p_glEnable(0x0B71);
+	p_glDepthFunc(0x0203);
+	depth_square(near_z, w, arrays, green);
+	depth_square(far_z, w, arrays, red);
+	p_glFinish();
+	p_glReadPixels(32, 32, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+	p_aglSwapBuffers(context);
+	p_glDisable(0x0B71);
+	p_glDisable(0x0C11);
+	passed = pixel[1] > 150 && pixel[0] < 50;
+	line("  %-4s %-36s got %3d %3d %3d%s", passed ? "ok" : "BAD", name, pixel[0], pixel[1], pixel[2],
+		p_glGetError() ? " (OpenGL error)" : "");
+}
+
+static void depth_tests(void)
+{
+	line("\nDepth (a green square before a red one):");
+	depth_check("plain", 1, 0, 0, 0, 0.0f, 0.5f);
+	depth_check("clear within a scissor", 1, 0, 1, 0, 0.0f, 0.5f);
+	depth_check("depth range set", 1, 0, 0, 1, 0.0f, 0.5f);
+	depth_check("vertex arrays", 1, 1, 0, 0, 0.0f, 0.5f);
+	depth_check("arrays, w of 10", 10, 1, 0, 0, 0.0f, 0.5f);
+	depth_check("arrays, w of 500, far", 500, 1, 0, 0, 0.99f, 0.999f);
+	depth_check("all of them", 50, 1, 1, 1, 0.99f, 0.999f);
+}
+
+static void formats_list(void)
+{
+	static const int none[] = {AGL_NONE};
+	static const struct { int name; const char *text; } shown[] = {{70, "renderer"}, {73, "accelerated"},
+		{50, "pixel"}, {5, "double"}, {12, "depth"}, {13, "stencil"}, {11, "alpha"}};
+	agl_format format = p_aglChoosePixelFormat(NULL, 0, none);
+	int count = 0;
+
+	line("\nPixel formats (the screen is at %d bits):", (**(**GetMainDevice()).gdPMap).pixelSize);
+	for (; format && count < 40; format = p_aglNextPixelFormat(format), count++)
+	{
+		char text[200];
+		int i, length = 0, value;
+
+		for (i = 0; i < 7; i++)
+		{
+			value = 0;
+			p_aglDescribePixelFormat(format, shown[i].name, &value);
+			length += sprintf(text + length, "%s %x  ", shown[i].text, value);
+		}
+		line("  %s", text);
+	}
+	p_aglGetError();
+}
+
 static void drawing_tests(int units)
 {
 	static const float quarter[4] = {0.25f, 0.25f, 0.25f, 1.0f};
@@ -295,6 +423,7 @@ static void drawing_tests(int units)
 		combine(GL_DOT3_RGB, GL_TEXTURE, GL_PRIMARY_COLOR, 0, 1);
 		check("dot product (bump maps)", 128, 128, 255, 255, 255, 255);
 	}
+	depth_tests();
 	line("%s", failures ? "Some of these are wrong: the renderer must avoid them here." : "All correct.");
 }
 
@@ -374,6 +503,7 @@ int main(void)
 		SetRect(&bounds, 60, 60, 124, 124);
 		window = NewCWindow(NULL, &bounds, "\pProbe", true, 0, (WindowPtr)-1L, false, 0);
 		SetPort(window);
+		formats_list();
 		probe(1);
 		if (failures || !context)
 		{
