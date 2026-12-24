@@ -1308,6 +1308,8 @@ static void draw_from_streams(const struct retro_vertex_program *program, unsign
 	}
 	draw->attributes = device.attributes[0];
 	draw->list = NULL;
+	memset(draw->zeros, 0, sizeof(draw->zeros));
+	memset(draw->ones, 0, sizeof(draw->ones));
 }
 
 /* the plain way: each vertex through the program */
@@ -1386,6 +1388,82 @@ static BOOL vertices_beyond(const struct retro_vertex *vertices, unsigned long c
 	return beyond != 0;
 }
 
+static BOOL element_same(const struct retro_pipeline_draw *draw, unsigned long element, unsigned long bytes,
+	unsigned long vertex)
+{
+	const unsigned char *base = draw->bases[element];
+
+	return !memcmp(base + (draw->list ? draw->list[0] : 0) * draw->strides[element],
+		base + (draw->list ? draw->list[vertex] : vertex) * draw->strides[element], bytes);
+}
+
+/* a model's numbers that are the same in all of its vertices, taken out of its
+streams: a rock is moved by one node, whole, and need not blend two nodes'
+matrices for each vertex to find that out. What they are is looked for once
+for each draw, and again now and then; four vertices are looked at every time */
+static void draw_same_find(const struct retro_vertex_program *program, struct retro_pipeline_draw *draw,
+	unsigned long count)
+{
+	enum { COUNT = 1024, FRAMES = 256 };
+	static struct { unsigned long hash, frame, same; } kept[COUNT];
+	static float attributes[RETRO_ATTRIBUTE_COUNT][4];
+	unsigned long hash = 2166136261UL, at, element, same, vertex, bytes[RETRO_ATTRIBUTE_COUNT];
+	int component;
+
+	if (count < 12 || !program->relative || !draw->bases[0])
+		return;
+	hash = (hash ^ (unsigned long)draw->bases[0]) * 16777619UL;
+	hash = (hash ^ program->id) * 16777619UL;
+	hash = (hash ^ count) * 16777619UL;
+	hash = (hash ^ (draw->list ? (unsigned long)draw->list[0] << 16 | draw->list[count - 1] : 0)) * 16777619UL;
+	at = (hash ^ hash >> 16) % COUNT;
+	for (element = 0; element < program->element_count; element++)
+		bytes[element] = retro_vertex_type_bytes(program->elements[element].type);
+	if (kept[at].hash != hash || device.frame - kept[at].frame >= FRAMES)
+	{
+		same = 0;
+		for (element = 0; element < program->element_count; element++)
+			if (draw->bases[element] && bytes[element])
+				same |= 1UL << element;
+		for (vertex = 1; vertex < count && same; vertex++)
+			for (element = 0; element < program->element_count; element++)
+				if (same >> element & 1 && !element_same(draw, element, bytes[element], vertex))
+					same &= ~(1UL << element);
+		kept[at].hash = hash;
+		kept[at].frame = device.frame - hash % (FRAMES / 2);
+		kept[at].same = same;
+	}
+	if (!kept[at].same)
+		return;
+	memcpy(attributes, draw->attributes, sizeof(attributes));
+	for (element = 0; element < program->element_count; element++)
+	{
+		const struct retro_vertex_element *declared = &program->elements[element];
+
+		if (!(kept[at].same >> element & 1))
+			continue;
+		if (!element_same(draw, element, bytes[element], count / 3) ||
+			!element_same(draw, element, bytes[element], count / 2) || !element_same(draw, element, bytes[element], count - 1))
+		{
+			kept[at].hash = 0;
+			continue;
+		}
+		retro_vertex_fetch(declared, draw->bases[element] + (draw->list ? draw->list[0] : 0) * draw->strides[element],
+			attributes[declared->reg]);
+		draw->bases[element] = NULL;
+		for (component = 0; component < 4; component++)
+		{
+			unsigned long bit = declared->reg * 4 + component;
+
+			if (attributes[declared->reg][component] == 0.0f)
+				draw->zeros[bit >> 5] |= 1UL << (bit & 31);
+			else if (attributes[declared->reg][component] == 1.0f)
+				draw->ones[bit >> 5] |= 1UL << (bit & 31);
+		}
+	}
+	draw->attributes = attributes[0];
+}
+
 /* a draw's first vertex, whose colors judge what the units do. It takes the
 plain way through the program, some ten thousand instructions, for an answer that is
 nearly always the last frame's: so the same draw of the frames before (its
@@ -1396,9 +1474,11 @@ static void first_vertex_find(const struct retro_vertex_program *program, const 
 	enum { COUNT = 1024, FRAMES = 8 };
 	static struct { unsigned long hash, frame; unsigned char diffuse[4], specular[4]; float fog; } kept[COUNT];
 	static struct { unsigned long hash, frame, times; } used[COUNT];
-	unsigned long hash = 2166136261UL, at;
+	unsigned long hash = 2166136261UL, at, element, word;
 
-	if (!draw->bases[0] || !program->element_count)
+	/* (what the game hands on vertex by vertex, as its smoke, is another
+	each time) */
+	if (!draw->bases[0] || !program->element_count || draw->bases[0] == (const unsigned char *)device.immediate_vertices)
 	{
 		vertices_run(program, state, draw, 1, out);
 		return;
@@ -1408,6 +1488,17 @@ static void first_vertex_find(const struct retro_vertex_program *program, const 
 	hash = (hash ^ vertex_count) * 16777619UL;
 	hash = (hash ^ (draw->list ? draw->list[0] : 0)) * 16777619UL;
 	hash = (hash ^ retro_pixel_hash()) * 16777619UL;
+	/* (and the vertex itself: there are buffers written anew) */
+	for (element = 0; element < program->element_count; element++)
+	{
+		const unsigned char *source = draw->bases[element];
+		unsigned long words = retro_vertex_type_bytes(program->elements[element].type) / 4;
+
+		if (source && draw->list)
+			source += draw->list[0] * draw->strides[element];
+		for (word = 0; source && word < words; word++)
+			hash = (hash ^ ((const DWORD *)source)[word]) * 16777619UL;
+	}
 	at = (hash ^ hash >> 16) % COUNT;
 	if (used[at].hash != hash || used[at].frame != device.frame)
 	{
@@ -1575,7 +1666,42 @@ void WINAPI D3DDevice_DrawVertices(D3DPRIMITIVETYPE primitive_type, UINT start_v
 	if (!vertex_count || !(program = draw_begin(FALSE)))
 		return;
 	draw_from_streams(program, start_vertex, &draw);
+	draw_same_find(program, &draw, vertex_count);
 	vertices_draw(program, &draw, primitive_type, vertex_count, NULL, 0);
+}
+
+/* a tree far off: of the model being drawn, by its size (source/models/models.c) */
+static BOOL crown_draw(const struct retro_vertex_program *program, D3DPRIMITIVETYPE primitive_type,
+	unsigned long index_count, const WORD *indices)
+{
+	extern float models_drawn_pixels;
+	const struct retro_vertex_element *position = &program->elements[0];
+	const struct retro_crown *crown;
+	struct retro_pipeline_draw draw;
+	unsigned long element;
+
+	if (models_drawn_pixels <= 0.0f || !program->relative || !program->element_count || position->reg != 0 ||
+		position->type != D3DVSDT_FLOAT3 ||
+		(primitive_type != D3DPT_TRIANGLELIST && primitive_type != D3DPT_TRIANGLESTRIP))
+	{
+		return FALSE;
+	}
+	draw_from_streams(program, device.base_vertex_index, &draw);
+	if (!draw.bases[0])
+		return FALSE;
+	for (element = 1; element < program->element_count; element++)
+		if (program->elements[element].stream != position->stream && draw.bases[element])
+			return FALSE;
+	crown = retro_crown_find(draw.bases[0] - position->offset, draw.strides[0], position->offset, indices, index_count,
+		primitive_type == D3DPT_TRIANGLESTRIP, models_drawn_pixels);
+	if (!crown)
+		return FALSE;
+	for (element = 0; element < program->element_count; element++)
+		if (draw.bases[element])
+			draw.bases[element] = crown->vertices + program->elements[element].offset;
+	draw_same_find(program, &draw, crown->vertex_count);
+	vertices_draw(program, &draw, D3DPT_TRIANGLELIST, crown->vertex_count, crown->indices, crown->index_count);
+	return TRUE;
 }
 
 void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT vertex_count, CONST WORD *index_data)
@@ -1587,6 +1713,8 @@ void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT 
 	unsigned long minimum = 0xffff, maximum = 0, index, range, used = 0;
 
 	if (!vertex_count || !index_data || !(program = draw_begin(FALSE)))
+		return;
+	if (crown_draw(program, primitive_type, vertex_count, index_data))
 		return;
 	for (index = 0; index < vertex_count; index++)
 	{
@@ -1623,6 +1751,7 @@ void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT 
 			device.indices[index] = (WORD)(index_data[index] - minimum);
 		used = range;
 	}
+	draw_same_find(program, &draw, used);
 	vertices_draw(program, &draw, primitive_type, used, device.indices, vertex_count);
 }
 
@@ -1727,6 +1856,8 @@ void WINAPI D3DDevice_End(void)
 		}
 		draw.attributes = device.attributes[0];
 		draw.list = NULL;
+		memset(draw.zeros, 0, sizeof(draw.zeros));
+		memset(draw.ones, 0, sizeof(draw.ones));
 		vertices_draw(&immediate, &draw, device.immediate_type, count, NULL, 0);
 	}
 }

@@ -129,6 +129,8 @@ struct pipeline_key
 	unsigned long zeros[2];
 	unsigned long strides;
 	unsigned long layout;
+	/* the attributes' numbers that are nothing and one */
+	unsigned long attribute_zeros[2], attribute_ones[2];
 };
 
 struct pipeline
@@ -501,9 +503,18 @@ static int constant(int index)
 	return constant_bit(&zero_constants, index) ? literal(0.0f) : leaf(_op_constant, index, -UNBOUNDED, UNBOUNDED);
 }
 
-static void program_build(const struct retro_vertex_program *program, unsigned long elements,
+static int attribute(const struct pipeline_key *key, int index)
+{
+	unsigned long bit = 1UL << (index & 31);
+
+	return key->attribute_zeros[index >> 5] & bit ? literal(0.0f) : key->attribute_ones[index >> 5] & bit ?
+		literal(1.0f) : leaf(_op_attribute, index, -UNBOUNDED, UNBOUNDED);
+}
+
+static void program_build(const struct retro_vertex_program *program, const struct pipeline_key *key,
 	struct program_result *result)
 {
+	unsigned long elements = key->elements;
 	int registers[13][4], inputs[RETRO_ATTRIBUTE_COUNT][4], clip[4];
 	int zero = literal(0.0f), one = literal(1.0f);
 	int address = zero, index, component;
@@ -518,7 +529,7 @@ static void program_build(const struct retro_vertex_program *program, unsigned l
 			result->outputs[index][component] = component == 3 || index == _output_fog ? one : zero;
 	for (index = 0; index < RETRO_ATTRIBUTE_COUNT; index++)
 		for (component = 0; component < 4; component++)
-			inputs[index][component] = leaf(_op_attribute, index * 4 + component, -UNBOUNDED, UNBOUNDED);
+			inputs[index][component] = attribute(key, index * 4 + component);
 	for (index = 0; index < (int)program->element_count; index++)
 		if (elements & (1UL << index))
 			for (component = 0; component < 4; component++)
@@ -786,6 +797,8 @@ static void combiners_build(const int *diffuse, const int *specular, int fog, un
 	registers[_fog][3] = clamp(fog, 0.0f, 1.0f);
 	memcpy(registers[_v0], diffuse, sizeof(registers[0]));
 	memcpy(registers[_v1], specular, sizeof(registers[0]));
+	if (RETRO_HOT_CORE(final_abcd, final_efg))
+		registers[_v1][3] = zero;
 	for (index = 0; index < 4; index++)
 		for (component = 0; component < 4; component++)
 			registers[_t0 + index][component] = textures >> (16 + index * 4 + component) & 1 ?
@@ -1020,7 +1033,7 @@ static struct pipeline *pipeline_build(const struct pipeline_key *key, const uns
 	graph.count = 0;
 	graph.full = FALSE;
 	memset(graph.hash, 0xff, sizeof(graph.hash));
-	program_build(program, key->elements, &vertex);
+	program_build(program, key, &vertex);
 	for (component = 0; component < 4; component++)
 	{
 		diffuse[component] = clamp(vertex.outputs[_output_diffuse][component], 0.0f, 1.0f);
@@ -1991,6 +2004,8 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 	key.stages = stages;
 	key.layout = program->element_count;
 	key.listed = draw->list != NULL;
+	memcpy(key.attribute_zeros, draw->zeros, sizeof(key.attribute_zeros));
+	memcpy(key.attribute_ones, draw->ones, sizeof(key.attribute_ones));
 	for (index = 0; index < (int)program->element_count; index++)
 	{
 		if (draw->bases[index])
@@ -2042,6 +2057,8 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 	hash = mixed(hash, key.shader);
 	hash = mixed(hash, key.textures);
 	hash = mixed(hash, key.stages << 1 | key.listed);
+	hash = mixed(hash, key.attribute_zeros[0] ^ key.attribute_zeros[1] << 1);
+	hash = mixed(hash, key.attribute_ones[0] ^ key.attribute_ones[1] << 1);
 	hash = mixed(hash, key.elements ^ key.strides ^ key.layout);
 	bucket = &buckets[hash % PIPELINE_BUCKETS];
 	for (pipeline = *bucket; pipeline; pipeline = pipeline->next)

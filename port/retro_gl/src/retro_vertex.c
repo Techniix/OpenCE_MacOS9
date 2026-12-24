@@ -96,6 +96,7 @@ void retro_vertex_program_decode(struct retro_vertex_program *program, const DWO
 	unsigned long index;
 
 	program->instruction_count = 0;
+	program->relative = FALSE;
 	for (index = 0; index < instruction_count; index++)
 	{
 		const DWORD *instruction = instructions + index * 4;
@@ -112,6 +113,7 @@ void retro_vertex_program_decode(struct retro_vertex_program *program, const DWO
 		decoded->output_address = (unsigned char)field(instruction, 3, 3, 8);
 		decoded->output_from_ilu = (unsigned char)field(instruction, 3, 2, 1);
 		decoded->relative = (unsigned char)field(instruction, 3, 1, 1);
+		program->relative |= decoded->relative;
 		decoded->constant = (unsigned short)field(instruction, 1, 13, 8);
 		decoded->input = (unsigned short)field(instruction, 1, 9, 4);
 		/* (the ILU writes r1 when both units run) */
@@ -216,7 +218,7 @@ void retro_vertex_fetch(const struct retro_vertex_element *element, const unsign
 		value[index] = floats[index];
 }
 
-static unsigned long type_bytes(unsigned long type)
+unsigned long retro_vertex_type_bytes(unsigned long type)
 {
 	switch (type)
 	{
@@ -273,7 +275,7 @@ void retro_vertex_declaration_parse(struct retro_vertex_program *program, const 
 				element->reg = (unsigned char)(token & D3DVSD_VERTEXREGMASK);
 				element->stream = (unsigned char)stream;
 				element->type = (unsigned char)((token & D3DVSD_DATATYPEMASK) >> D3DVSD_DATATYPESHIFT);
-				element->bytes = (unsigned char)type_bytes(element->type);
+				element->bytes = (unsigned char)retro_vertex_type_bytes(element->type);
 				element->offset = (unsigned short)offsets[stream];
 				offsets[stream] += element->bytes;
 			}

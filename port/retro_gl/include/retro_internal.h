@@ -68,6 +68,8 @@ struct retro_vertex_program
 	unsigned long instruction_count;
 	struct retro_vertex_element elements[RETRO_ATTRIBUTE_COUNT];
 	unsigned long element_count;
+	/* it reads c[a0 + n]: a model's nodes */
+	BOOL relative;
 };
 
 /* a vertex as the program leaves it, ready for OpenGL 1.1: the position
@@ -99,7 +101,28 @@ void retro_vertex_run(const struct retro_vertex_program *program, const struct r
 	const float (*inputs)[4], struct retro_vertex *out);
 /* one attribute of the stream's format as 4 floats */
 void retro_vertex_fetch(const struct retro_vertex_element *element, const unsigned char *source, float *value);
+unsigned long retro_vertex_type_bytes(unsigned long type);
 void retro_vertex_declaration_parse(struct retro_vertex_program *program, const DWORD *declaration);
+
+/* a glow's combiners: its color by the texture, and by the texture's sixth power
+white. A unit multiplies by the texture alone, and the white would be all over
+it: so it is left out (v1's alpha says how much of it there is) */
+#define RETRO_HOT_CORE(abcd, efg) ((abcd) == 0x050f0004 && ((efg) & 0xffffff00) == 0x0c0d1400)
+
+/* ---------- trees far off (retro_crowns.c) */
+
+struct retro_crown
+{
+	/* in the source's format, and a list of triangles of them */
+	const unsigned char *vertices;
+	const WORD *indices;
+	unsigned long vertex_count, index_count;
+};
+
+/* what to draw for triangles that are a tree's crown of so many pixels; NULL
+for them as they are. The position is three floats at an offset of each vertex */
+const struct retro_crown *retro_crown_find(const unsigned char *source, unsigned long stride,
+	unsigned long position_offset, const WORD *indices, unsigned long index_count, BOOL strip, float pixels);
 
 /* ---------- vertex programs and combiners compiled together (retro_pipeline.c) */
 
@@ -113,6 +136,9 @@ struct retro_pipeline_draw
 	const float *attributes;
 	/* which vertices, from the bases on; NULL for all in order */
 	const unsigned short *list;
+	/* the numbers of attributes that are nothing and one (a bit each, of 16
+	by 4), for this draw's pipeline to be made without them */
+	unsigned long zeros[2], ones[2];
 };
 
 struct retro_pipeline_result

@@ -251,6 +251,8 @@ static void combiners_run(const float *diffuse, const float *specular, float fog
 	registers[_register_fog][3] = unit_clamp(fog_factor);
 	memcpy(registers[_register_v0], diffuse, sizeof(registers[0]));
 	memcpy(registers[_register_v1], specular, sizeof(registers[0]));
+	if (RETRO_HOT_CORE(final_abcd, final_efg))
+		registers[_register_v1][3] = 0.0f;
 	for (stage = 0; stage < 4; stage++)
 		memcpy(registers[_register_t0 + stage], textures[stage], sizeof(registers[0]));
 	registers[_register_r0][3] = textures[0][3];
@@ -978,6 +980,11 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	{
 		key.diffuse[index] = (unsigned char)plain(vertex->diffuse[index]);
 		key.specular[index] = (unsigned char)plain(vertex->specular[index]);
+		/* (what is blended fades: the first of a cloud of dust has gone when
+		the rest is still seen, and its nothing would say that the texture
+		does nothing) */
+		if (index == 3 && !key.diffuse[index] && state[D3DRS_ALPHABLENDENABLE])
+			key.diffuse[index] = 0x99;
 	}
 	key.fog = (unsigned char)plain((DWORD)(unit_clamp(vertex->fog) * 255.0f));
 	memcpy(canonical.diffuse, key.diffuse, sizeof(canonical.diffuse));

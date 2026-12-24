@@ -1026,6 +1026,10 @@ void rasterizer_lens_flares_draw(
 					scale_vector3d(&corona_axis, 2.0f, &corona_axis);
 
 					occlusion_fraction = *occlusion_test_result*(1.0f/255.0f);
+					/* port: (lens_flares_occluded_by_ray: a glow on the weapon in
+					hand is nearly all behind the weapon) */
+					if (lens_flares_occluded_by_ray && first_person)
+						occlusion_fraction *= 0.1f;
 
 					if (definition->far_fade_distance > 0.0f)
 					{

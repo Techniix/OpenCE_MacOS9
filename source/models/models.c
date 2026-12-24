@@ -975,6 +975,11 @@ enum
 	MODEL_LEFT_OUT_PIXELS = 24,
 };
 
+/* port: the size of the model being drawn, for the renderer to thin the crowns
+of trees by (port/retro_gl/src/retro_crowns.c); 0 while there is none, or
+where it comes with no size */
+real models_drawn_pixels = 0.0f;
+
 static boolean model_left_out(
 	struct model const *model,
 	real pixels)
@@ -1302,6 +1307,7 @@ void render_model(
 		{
 			rasterizer_model_begin(&model_parameters, FALSE);
 		}
+		models_drawn_pixels = models_simplest_first ? level_of_detail_pixels : 0.0f;
 		render_model_parts(
 			model,
 			region_permutation_indices,
@@ -1312,6 +1318,7 @@ void render_model(
 			detail_rules,
 			forced_shader_permutation_index,
 			flags);
+		models_drawn_pixels = 0.0f;
 		if (TEST_FLAG(flags, _render_model_shadow_bit))
 		{
 			rasterizer_environment_shadow_model_end();
