@@ -1413,14 +1413,61 @@ static char *config_read_file(const char *path, size_t *size)
 	{
 		memcpy(text, data, *size);
 		text[*size] = 0;
+#ifdef macintosh
+		/* (the ends of lines as Mac OS 9's programs write them) */
+		{
+			char *at;
+
+			for (at = text; *at; at++)
+				if (*at == '\r' && at[1] != '\n')
+					*at = '\n';
+		}
+#endif
 	}
 	SDL_free(data);
 	return text;
 #endif
 }
 
+#ifdef macintosh
+/* the file for Mac OS 9: its ends of lines, and without the comments, with which
+it is more than the 32 KB that SimpleText opens */
+static int config_write_plain(const char *path, const char *text)
+{
+	static const char head[] = "# Halo's settings. port/linux/README.md of OpenCE says what each does.\r\r";
+	char *plain = malloc(sizeof(head) + strlen(text)), *out;
+	int saved;
+
+	if (!plain)
+		return 0;
+	strcpy(plain, head);
+	out = plain + sizeof(head) - 1;
+	while (*text)
+	{
+		size_t length = strcspn(text, "\n");
+		const char *from = text + strspn(text, " \t");
+
+		text += length + (text[length] == '\n');
+		if (*from == '#' || *from == '\n' || *from == '\r' || !*from)
+			continue;
+		if (*from == '[')
+			*out++ = '\r';
+		for (; from < text && *from != '\n'; from++)
+			if (*from != '\r')
+				*out++ = *from;
+		*out++ = '\r';
+	}
+	saved = SDL_SaveFile(path, plain, (size_t)(out - plain));
+	free(plain);
+	return saved;
+}
+#endif
+
 static int config_write_file(const char *path, const char *text)
 {
+#ifdef macintosh
+	return config_write_plain(path, text);
+#endif
 #ifdef HALO_ARM64_GUEST
 	FILE *file = fopen(path, "wb");
 	int written;

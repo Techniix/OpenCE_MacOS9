@@ -38,7 +38,7 @@ A mouse with one button does for all of it. In the menus, use the arrow keys, Re
 
 ## Settings
 
-Many are in the game's menus. All are in config.toml, which the game writes beside itself, to edit with a text editor while the game is not running:
+Many are in the game's menus. All are in config.toml, which the game writes beside itself, to edit with SimpleText while the game is not running. There, display.resolution is the line that starts with resolution under [display]:
 
 - display.resolution: "640x480" to begin with. "800x600" and "1024x768" are sharper and slower
 - display.mode: "fullscreen", or "windowed" to run in a window of the desktop

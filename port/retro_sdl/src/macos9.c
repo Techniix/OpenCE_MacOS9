@@ -329,6 +329,7 @@ enum
 	DSP_PAUSED = 1,
 	DSP_INACTIVE = 2,
 	DSP_COLOR_NEEDED = 2,
+	DSP_CONFIRM_SWITCH = -30448,
 	MAXIMUM_DISPLAY_MODES = 24,
 };
 
@@ -516,7 +517,9 @@ static void display_mode_set(int width, int height)
 	if (error == noErr)
 	{
 		error = p_DSpContext_SetState(dsp.modes[index].context, DSP_ACTIVE);
-		if (error == noErr)
+		/* (the warning: the screen is in the mode, and the monitor has not
+		said that it can show it. Command-Q leads back) */
+		if (error == noErr || error == DSP_CONFIRM_SWITCH)
 			dsp.reserved = dsp.modes[index].context;
 		else
 			p_DSpContext_Release(dsp.modes[index].context);

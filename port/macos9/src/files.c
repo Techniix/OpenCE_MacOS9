@@ -274,7 +274,11 @@ int _open_r(struct _reent *reent, const char *path, int flags, int mode)
 	}
 	if (flags & O_CREAT)
 	{
-		error = HCreate(0, 0, name, 'HalO', 'TEXT');
+		/* (what a player may read opens in SimpleText) */
+		const char *end = strrchr(path, '.');
+		int text = end && (!strcmp(end, ".txt") || !strcmp(end, ".toml"));
+
+		error = HCreate(0, 0, name, text ? 'ttxt' : 'HalO', text ? 'TEXT' : 'data');
 		if (error != noErr && (error != dupFNErr || (flags & O_EXCL)))
 		{
 			reent->_errno = error_to_errno(error);
