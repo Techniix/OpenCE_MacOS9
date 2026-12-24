@@ -101,6 +101,34 @@ void retro_vertex_run(const struct retro_vertex_program *program, const struct r
 void retro_vertex_fetch(const struct retro_vertex_element *element, const unsigned char *source, float *value);
 void retro_vertex_declaration_parse(struct retro_vertex_program *program, const DWORD *declaration);
 
+/* ---------- vertex programs and combiners compiled together (retro_pipeline.c) */
+
+struct retro_pipeline_draw
+{
+	/* where each of the program's elements starts at the first vertex (NULL
+	for one no stream gives), and how far on the next vertex's is */
+	const unsigned char *bases[RETRO_ATTRIBUTE_COUNT];
+	unsigned long strides[RETRO_ATTRIBUTE_COUNT];
+	/* what no stream gives: 16 registers of 4 */
+	const float *attributes;
+};
+
+struct retro_pipeline_result
+{
+	/* the coordinates written of each stage's texture: 2, or 4 */
+	int texture_size[4];
+	/* one color for the draw (not written in the vertices) */
+	int color_uniform;
+	unsigned char color[4];
+};
+
+/* runs count vertices into out: the position, the coordinates of the stages
+asked for (a bit each), and the color the combiners make with the textures
+given (retro_pixel_textures). NULL if it cannot: the plain forms can */
+const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex_program *program,
+	const struct retro_vertex_state *state, const struct retro_pipeline_draw *draw, unsigned long textures,
+	unsigned long stages, unsigned long count, struct retro_vertex *out);
+
 /* ---------- textures (retro_textures.c) */
 
 struct retro_texture
@@ -155,6 +183,9 @@ unsigned long retro_pixel_hash(void);
 int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vertex *first_vertex);
 /* each vertex's color as the pixel shader makes it with its textures white
 (retro_pixel.c): what the texture units then multiply the textures into */
+/* the textures' values in that, after retro_pixel_prepare: a bit for each
+stage's each component, 1 or 0 */
+unsigned long retro_pixel_textures(void);
 void retro_pixel_vertex_colors(struct retro_vertex *vertices, unsigned long count);
 
 float retro_dword_to_float(DWORD value);

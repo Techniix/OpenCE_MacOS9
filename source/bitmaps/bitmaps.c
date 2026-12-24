@@ -229,6 +229,7 @@ symbols in this file:
 /* ---------- headers */
 
 #include "cseries.h"
+#include "../../port/include/halo_byte_order.h"
 #include "bitmaps/bitmaps.h"
 #include "bitmaps/bitmap_group.h"
 #include "bitmaps/s3tc/s3tc.h"
@@ -800,7 +801,7 @@ pixel32 bitmap_format_to_a8r8g8b8(
 	{
 	case _bitmap_format_r5g6b5:
 	{
-		word pixel = ((word const *)mipmap_address)[pixel_index];
+		word pixel = HALO_TEXEL_SHORT(((word const *)mipmap_address)[pixel_index]);
 
 		result = 0xFF000000 |
 			(((((pixel >> 11) & 0x1F) << 3) | (((pixel >> 11) & 0x1F) >> 2)) << 16) |
@@ -811,7 +812,7 @@ pixel32 bitmap_format_to_a8r8g8b8(
 
 	case _bitmap_format_a1r5g5b5:
 	{
-		word pixel = ((word const *)mipmap_address)[pixel_index];
+		word pixel = HALO_TEXEL_SHORT(((word const *)mipmap_address)[pixel_index]);
 
 		result = (((pixel >> 15) * 0xFF) << 24) |
 			(((((pixel >> 10) & 0x1F) << 3) | (((pixel >> 10) & 0x1F) >> 2)) << 16) |
@@ -822,7 +823,7 @@ pixel32 bitmap_format_to_a8r8g8b8(
 
 	case _bitmap_format_a4r4g4b4:
 	{
-		word pixel = ((word const *)mipmap_address)[pixel_index];
+		word pixel = HALO_TEXEL_SHORT(((word const *)mipmap_address)[pixel_index]);
 
 		result = (((((pixel >> 12) & 0xF) << 4) | ((pixel >> 12) & 0xF)) << 24) |
 			(((((pixel >> 8) & 0xF) << 4) | ((pixel >> 8) & 0xF)) << 16) |
@@ -832,11 +833,11 @@ pixel32 bitmap_format_to_a8r8g8b8(
 	}
 
 	case _bitmap_format_x8r8g8b8:
-		result = ((pixel32 const *)mipmap_address)[pixel_index];
+		result = HALO_TEXEL_LONG(((pixel32 const *)mipmap_address)[pixel_index]);
 		break;
 
 	case _bitmap_format_a8r8g8b8:
-		result = ((pixel32 const *)mipmap_address)[pixel_index];
+		result = HALO_TEXEL_LONG(((pixel32 const *)mipmap_address)[pixel_index]);
 		break;
 
 	case _bitmap_format_a8:
@@ -861,7 +862,7 @@ pixel32 bitmap_format_to_a8r8g8b8(
 
 	case _bitmap_format_a8y8:
 	{
-		word pixel = ((word const *)mipmap_address)[pixel_index];
+		word pixel = HALO_TEXEL_SHORT(((word const *)mipmap_address)[pixel_index]);
 		byte intensity = (byte)pixel;
 
 		result = ((pixel >> 8) << 24) | (intensity << 16) | (intensity << 8) | intensity;

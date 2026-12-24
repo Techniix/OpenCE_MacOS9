@@ -138,7 +138,7 @@ static struct
 {
 	const unsigned char *pointer;
 	long stride;
-	int enabled;
+	int enabled, size;
 } position, color, texture[8];
 static int client_unit;
 
@@ -160,8 +160,8 @@ static void glColorPointer_(RGLint size, RGLenum type, RGLsizei stride, const RG
 
 static void glTexCoordPointer_(RGLint size, RGLenum type, RGLsizei stride, const RGLvoid *pointer)
 {
-	(void)size;
 	(void)type;
+	texture[client_unit].size = size;
 	texture[client_unit].pointer = pointer;
 	texture[client_unit].stride = stride;
 }
@@ -211,7 +211,7 @@ static void draw(RGLenum mode, long first, long last, long count, const RGLvoid 
 				continue;
 			place = (const float *)(texture[unit].pointer + index * texture[unit].stride);
 			for (part = 0; part < 4; part++)
-				put_real(place[part]);
+				put_real(part < texture[unit].size ? place[part] : part == 3 ? 1.0f : 0.0f);
 		}
 	}
 	for (index = 0; index < count; index++)

@@ -1218,65 +1218,94 @@ static void vertex_state(struct retro_vertex_state *state)
 	state->screen_offset = 0.0f;
 }
 
-/* vertices [first, first + count) of the streams, run through the program
-into device.vertices */
-static BOOL vertices_from_streams(const struct retro_vertex_program *program, unsigned long first, unsigned long count)
+/* where the program's elements are, from vertex first on */
+static void draw_from_streams(const struct retro_vertex_program *program, unsigned long first,
+	struct retro_pipeline_draw *draw)
 {
-	Uint64 started = SDL_GetTicksNS();
-	struct retro_vertex_state state;
-	float inputs[RETRO_ATTRIBUTE_COUNT][4];
-	const unsigned char *bases[RETRO_ATTRIBUTE_COUNT];
-	unsigned long strides[RETRO_ATTRIBUTE_COUNT];
-	unsigned long vertex, element;
+	unsigned long element;
 
-	if (!vertices_reserve(count))
-		return FALSE;
-	vertex_state(&state);
-	memcpy(inputs, device.attributes, sizeof(inputs));
 	for (element = 0; element < program->element_count; element++)
 	{
 		const struct retro_vertex_element *declared = &program->elements[element];
 		DWORD data = device.streams[declared->stream].data;
 
-		bases[element] = data ? (const unsigned char *)PLATFORM_PHYSICAL_TO_VIRTUAL(data) + declared->offset : NULL;
-		strides[element] = device.streams[declared->stream].stride;
+		draw->strides[element] = device.streams[declared->stream].stride;
+		draw->bases[element] = data ? (const unsigned char *)PLATFORM_PHYSICAL_TO_VIRTUAL(data) + declared->offset +
+			first * draw->strides[element] : NULL;
 	}
+	draw->attributes = device.attributes[0];
+}
+
+/* the plain way: each vertex through the program */
+static void vertices_run(const struct retro_vertex_program *program, const struct retro_vertex_state *state,
+	const struct retro_pipeline_draw *draw, unsigned long count, struct retro_vertex *out)
+{
+	float inputs[RETRO_ATTRIBUTE_COUNT][4];
+	unsigned long vertex, element;
+
+	memcpy(inputs, draw->attributes, sizeof(inputs));
 	for (vertex = 0; vertex < count; vertex++)
 	{
 		for (element = 0; element < program->element_count; element++)
-		{
-			if (bases[element])
-			{
-				retro_vertex_fetch(&program->elements[element], bases[element] + (first + vertex) * strides[element],
+			if (draw->bases[element])
+				retro_vertex_fetch(&program->elements[element], draw->bases[element] + vertex * draw->strides[element],
 					inputs[program->elements[element].reg]);
-			}
-		}
-		retro_vertex_run(program, &state, (const float (*)[4])inputs, &device.vertices[vertex]);
+		retro_vertex_run(program, state, (const float (*)[4])inputs, &out[vertex]);
 	}
-	statistics.vertices += count;
-	statistics.vertex_time += SDL_GetTicksNS() - started;
-	return TRUE;
 }
 
-/* draws device.vertices: by indices (into them), or all of them in order */
-static void vertices_draw(D3DPRIMITIVETYPE type, unsigned long vertex_count, const WORD *indices,
-	unsigned long index_count)
+/* draws the program's vertices (or, without one, those in device.vertices
+already): by indices (into them), or all of them in order */
+static void vertices_draw(const struct retro_vertex_program *program, const struct retro_pipeline_draw *draw,
+	D3DPRIMITIVETYPE type, unsigned long vertex_count, const WORD *indices, unsigned long index_count)
 {
+	const struct retro_pipeline_result *result = NULL;
+	struct retro_vertex_state state;
 	struct retro_pixel_setup setup;
-	struct retro_vertex *vertices = device.vertices;
+	struct retro_vertex *vertices;
 	int unit;
 	Uint64 started = SDL_GetTicksNS(), prepared;
 
-	raster_state_apply();
-	if (!retro_pixel_prepare(&setup, vertex_count ? &vertices[0] : NULL))
+	if (!vertices_reserve(vertex_count))
 		return;
-	retro_pixel_vertex_colors(vertices, vertex_count);
+	vertices = device.vertices;
+	raster_state_apply();
+	if (program)
+	{
+		/* (the first vertex judges what the units do) */
+		vertex_state(&state);
+		vertices_run(program, &state, draw, 1, vertices);
+	}
+	if (!retro_pixel_prepare(&setup, &vertices[0]))
+		return;
 	prepared = SDL_GetTicksNS();
 	statistics.pixel_time += prepared - started;
+	if (program)
+	{
+		unsigned long stages = 0;
+
+		for (unit = 0; unit < setup.units; unit++)
+			if (setup.unit_stage[unit] >= 0)
+				stages |= 1UL << setup.unit_stage[unit];
+		result = retro_pipeline_run(program, &state, draw, retro_pixel_textures(), stages, vertex_count, vertices);
+		if (!result)
+			vertices_run(program, &state, draw, vertex_count, vertices);
+	}
+	if (!result)
+		retro_pixel_vertex_colors(vertices, vertex_count);
+	statistics.vertices += vertex_count;
+	started = prepared;
+	prepared = SDL_GetTicksNS();
+	statistics.vertex_time += prepared - started;
 	if (trace_frame())
 		trace_draw(indices ? "indexed" : "draw", type, indices ? index_count : vertex_count, &setup, vertices);
 	RGL.rgl_glVertexPointer(4, RGL_FLOAT, sizeof(*vertices), vertices->position);
-	if (setup.diffuse)
+	if (result && result->color_uniform)
+	{
+		RGL.rgl_glDisableClientState(RGL_COLOR_ARRAY);
+		RGL.rgl_glColor4ub(result->color[0], result->color[1], result->color[2], result->color[3]);
+	}
+	else if (setup.diffuse)
 	{
 		RGL.rgl_glEnableClientState(RGL_COLOR_ARRAY);
 		RGL.rgl_glColorPointer(4, RGL_UNSIGNED_BYTE, sizeof(*vertices), vertices->diffuse);
@@ -1310,7 +1339,8 @@ static void vertices_draw(D3DPRIMITIVETYPE type, unsigned long vertex_count, con
 			}
 		}
 		RGL.rgl_glEnableClientState(RGL_TEXTURE_COORD_ARRAY);
-		RGL.rgl_glTexCoordPointer(4, RGL_FLOAT, sizeof(*vertices), vertices->texture[stage]);
+		RGL.rgl_glTexCoordPointer(result ? result->texture_size[stage] : 4, RGL_FLOAT, sizeof(*vertices),
+			vertices->texture[stage]);
 	}
 	if (RGL.rgl_glClientActiveTextureARB)
 		RGL.rgl_glClientActiveTextureARB(RGL_TEXTURE0);
@@ -1338,16 +1368,18 @@ void WINAPI D3DDevice_SetIndices(D3DIndexBuffer *index_data, UINT base_vertex_in
 void WINAPI D3DDevice_DrawVertices(D3DPRIMITIVETYPE primitive_type, UINT start_vertex, UINT vertex_count)
 {
 	struct retro_vertex_program *program;
+	struct retro_pipeline_draw draw;
 
 	if (!vertex_count || !(program = draw_begin(FALSE)))
 		return;
-	if (vertices_from_streams(program, start_vertex, vertex_count))
-		vertices_draw(primitive_type, vertex_count, NULL, 0);
+	draw_from_streams(program, start_vertex, &draw);
+	vertices_draw(program, &draw, primitive_type, vertex_count, NULL, 0);
 }
 
 void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT vertex_count, CONST WORD *index_data)
 {
 	struct retro_vertex_program *program;
+	struct retro_pipeline_draw draw;
 	unsigned long minimum = 0xffff, maximum = 0, index;
 
 	if (!vertex_count || !index_data || !(program = draw_begin(FALSE)))
@@ -1365,8 +1397,8 @@ void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT 
 	vertex base + i) */
 	for (index = 0; index < vertex_count; index++)
 		device.indices[index] = (WORD)(index_data[index] - minimum);
-	if (vertices_from_streams(program, device.base_vertex_index + minimum, maximum - minimum + 1))
-		vertices_draw(primitive_type, maximum - minimum + 1, device.indices, vertex_count);
+	draw_from_streams(program, device.base_vertex_index + minimum, &draw);
+	vertices_draw(program, &draw, primitive_type, maximum - minimum + 1, device.indices, vertex_count);
 }
 
 /* ---------- immediate mode */
@@ -1434,24 +1466,43 @@ static void fixed_function_vertex(const float (*inputs)[4], struct retro_vertex 
 void WINAPI D3DDevice_End(void)
 {
 	struct retro_vertex_program *program;
-	struct retro_vertex_state state;
 	unsigned long index, count = device.immediate_count;
 
 	device.immediate_active = FALSE;
-	if (!count || !(program = draw_begin(TRUE)) || !vertices_reserve(count))
+	if (!count || !(program = draw_begin(TRUE)))
 		return;
-	vertex_state(&state);
-	for (index = 0; index < count; index++)
+	if (device.fixed_function)
 	{
-		const float (*inputs)[4] = (const float (*)[4])(device.immediate_vertices + index * RETRO_ATTRIBUTE_COUNT * 4);
-
-		if (device.fixed_function)
-			fixed_function_vertex(inputs, &device.vertices[index]);
-		else
-			retro_vertex_run(program, &state, inputs, &device.vertices[index]);
+		if (!vertices_reserve(count))
+			return;
+		for (index = 0; index < count; index++)
+		{
+			fixed_function_vertex((const float (*)[4])(device.immediate_vertices + index * RETRO_ATTRIBUTE_COUNT * 4),
+				&device.vertices[index]);
+		}
+		vertices_draw(NULL, NULL, device.immediate_type, count, NULL, 0);
 	}
-	statistics.vertices += count;
-	vertices_draw(device.immediate_type, count, NULL, 0);
+	else
+	{
+		/* (the same program, its elements all sixteen registers) */
+		static struct retro_vertex_program immediate;
+		struct retro_pipeline_draw draw;
+
+		immediate = *program;
+		immediate.element_count = RETRO_ATTRIBUTE_COUNT;
+		for (index = 0; index < RETRO_ATTRIBUTE_COUNT; index++)
+		{
+			immediate.elements[index].reg = (unsigned char)index;
+			immediate.elements[index].stream = 0;
+			immediate.elements[index].type = D3DVSDT_FLOAT4;
+			immediate.elements[index].bytes = 16;
+			immediate.elements[index].offset = (unsigned short)(index * 16);
+			draw.bases[index] = (const unsigned char *)device.immediate_vertices + index * 16;
+			draw.strides[index] = RETRO_ATTRIBUTE_COUNT * 16;
+		}
+		draw.attributes = device.attributes[0];
+		vertices_draw(&immediate, &draw, device.immediate_type, count, NULL, 0);
+	}
 }
 
 static void set_attribute(INT reg, float a, float b, float c, float d)

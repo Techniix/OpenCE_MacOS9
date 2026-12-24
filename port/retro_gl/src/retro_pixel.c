@@ -475,6 +475,18 @@ static int stage_kind(const struct retro_vertex *vertex, int stage, int *parts)
 	return color_difference(with, without) > 0.004f ? _stage_add : _stage_unused;
 }
 
+unsigned long retro_pixel_textures(void)
+{
+	unsigned long bits = 0;
+	int stage, component;
+
+	for (stage = 0; stage < 4; stage++)
+		for (component = 0; component < 4; component++)
+			if (vertex_textures[stage][component] != 0.0f)
+				bits |= 1UL << (stage * 4 + component);
+	return bits;
+}
+
 void retro_pixel_vertex_colors(struct retro_vertex *vertices, unsigned long count)
 {
 	/* (the combiners' result for the last few inputs: within a draw the
