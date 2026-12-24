@@ -95,17 +95,35 @@ a phone's GPU draws with time to spare, elsewhere the window's resolution */
 #define RESOLUTION_SCALING "\"native\""
 #endif
 
+/* Mac OS 9's machines (a G3 or G4 of some hundred MHz, 16 MB of video memory):
+the screen in a small mode, sound at half the work, the maps' own HUD */
+#ifdef macintosh
+#define DISPLAY_MODE "\"fullscreen\""
+#define DISPLAY_RESOLUTION "\"640x480\""
+#define HIGH_RES_HUD "false"
+#define AUDIO_REVERB "false"
+#define AUDIO_RESAMPLER "\"linear\""
+#define AUDIO_BUFFER_FRAMES "2048"
+#else
+#define DISPLAY_MODE "\"\""
+#define DISPLAY_RESOLUTION "\"native\""
+#define HIGH_RES_HUD "true"
+#define AUDIO_REVERB "true"
+#define AUDIO_RESAMPLER "\"sinc\""
+#define AUDIO_BUFFER_FRAMES "512"
+#endif
+
 static const struct config_setting config_settings[] =
 {
 	{ "display.fullscreen", _config_boolean, "true", "HALO_FULLSCREEN", _environment_value, _platform_desktop,
 		"Where display.mode is empty: start borderless over the whole display;\n"
 		"false starts in a window. F11 switches." },
-	{ "display.mode", _config_string, "\"\"", "HALO_DISPLAY_MODE", _environment_value, _platform_desktop,
+	{ "display.mode", _config_string, DISPLAY_MODE, "HALO_DISPLAY_MODE", _environment_value, _platform_desktop,
 		"\"fullscreen\" takes the display (at display.resolution's mode),\n"
 		"\"borderless\" is a window over the whole desktop, \"windowed\" a window\n"
 		"(display.window_size). Empty: display.fullscreen's (true: borderless).\n"
 		"F11 switches to the window and back." },
-	{ "display.resolution", _config_string, "\"native\"", "HALO_RESOLUTION", _environment_value, _platform_desktop,
+	{ "display.resolution", _config_string, DISPLAY_RESOLUTION, "HALO_RESOLUTION", _environment_value, _platform_desktop,
 		"What fullscreen and borderless draw at: \"native\", the display's own, or\n"
 		"\"<width>x<height>\" (\"1920x1080\"), 640x480 or more. Fullscreen sets the\n"
 		"display to it; borderless draws it scaled to the display." },
@@ -176,7 +194,7 @@ static const struct config_setting config_settings[] =
 		"Off, they are not drawn; firing, animation, sound and lights go on." },
 	{ "display.passenger_third_person", _config_boolean, "false", "HALO_PASSENGER_THIRD_PERSON", _environment_value, _platform_all,
 		"Third-person Warthog and Scorpion passengers. Weapon zoom is disabled." },
-	{ "display.high_res_hud", _config_boolean, "true", "HALO_HIGH_RES_HUD", _environment_value, _platform_all,
+	{ "display.high_res_hud", _config_boolean, HIGH_RES_HUD, "HALO_HIGH_RES_HUD", _environment_value, _platform_all,
 		"Draw the HUD (meters, counters, panels, motion sensor, reticles,\n"
 		"waypoints, scopes) from the high-res assets (8x the maps' bitmaps);\n"
 		"false draws the maps' own bitmaps." },
@@ -339,7 +357,7 @@ static const struct config_setting config_settings[] =
 	{ "audio.effects_volume", _config_real, "1.0", "HALO_EFFECTS_VOLUME", _environment_value, _platform_all,
 		"The volume of every other sound (effects and speech), 0.0 to 1.0 (of\n"
 		"audio.volume)." },
-	{ "audio.buffer_frames", _config_integer, "512", "HALO_AUDIO_BUFFER_FRAMES", _environment_value,
+	{ "audio.buffer_frames", _config_integer, AUDIO_BUFFER_FRAMES, "HALO_AUDIO_BUFFER_FRAMES", _environment_value,
 		_platform_desktop,
 		"The audio device's buffer, in sample frames at 48 kHz (64 to 8192): larger\n"
 		"rides out stalls that cut the sound out, smaller has less delay (512\n"
@@ -347,11 +365,11 @@ static const struct config_setting config_settings[] =
 	{ "audio.channels", _config_string, "\"stereo\"", "HALO_AUDIO_CHANNELS", _environment_value, _platform_desktop,
 		"\"stereo\", \"5.1\" (surround, as the Xbox's Dolby Digital), or \"auto\"\n"
 		"for 5.1 when the sound device has six or more channels." },
-	{ "audio.reverb", _config_boolean, "true", "HALO_REVERB", _environment_value, _platform_all,
+	{ "audio.reverb", _config_boolean, AUDIO_REVERB, "HALO_REVERB", _environment_value, _platform_all,
 		"Reverberate the world's sounds as the place the player is in does (the\n"
 		"maps' sound environments, as the Xbox's I3DL2 reverb did); false keeps\n"
 		"them dry." },
-	{ "audio.resampler", _config_string, "\"sinc\"", "HALO_AUDIO_RESAMPLER", _environment_value, _platform_all,
+	{ "audio.resampler", _config_string, AUDIO_RESAMPLER, "HALO_AUDIO_RESAMPLER", _environment_value, _platform_all,
 		"How sounds are converted to the output's rate: \"sinc\" with a\n"
 		"band-limited low pass; \"linear\" between neighbouring samples,\n"
 		"brighter for the aliasing it lets through." },

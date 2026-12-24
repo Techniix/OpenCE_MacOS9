@@ -62,7 +62,12 @@ skips opening a device; audio.channels chooses stereo or 5.1
 #include <time.h>
 #include <unistd.h>
 
+/* (Macs' sound chips play 44.1 kHz) */
+#ifdef macintosh
+#define OUTPUT_RATE 44100
+#else
 #define OUTPUT_RATE 48000
+#endif
 #define OUTPUT_CHANNELS 2 /* the stereo mix's, and the reverb's outputs */
 #define MAXIMUM_OUTPUT_CHANNELS 6
 #define MAXIMUM_STREAM_PACKETS 64

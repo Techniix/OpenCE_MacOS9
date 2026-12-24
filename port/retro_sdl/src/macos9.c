@@ -299,9 +299,72 @@ bool retro_sdl_list_directory(const char *path, void (*add)(void *context, const
 
 /* ---------- the display */
 
+/* DrawSprocket, which every Mac OS 9 has: the screen's modes, and the game's
+among them while it runs. Without it (or on a screen of one mode) the screen
+stays as it is. The toolchain has the library but not its header. */
+
+struct dsp_attributes
+{
+	long frequency;
+	unsigned long width, height;
+	unsigned long reserved[2];
+	/* 0 any, 1 if possible, 2 needed */
+	unsigned long color_needs;
+	void *color_table;
+	unsigned long options;
+	/* a bit for each number of bits a pixel (16, 32) */
+	unsigned long back_buffer_depths, display_depths;
+	unsigned long back_buffer_best, display_best;
+	unsigned long pages;
+	char filler[3];
+	unsigned char must_confirm;
+	unsigned long reserved_too[4];
+};
+
+typedef struct dsp_context_record *dsp_context;
+
+enum
+{
+	DSP_ACTIVE = 0,
+	DSP_PAUSED = 1,
+	DSP_INACTIVE = 2,
+	DSP_COLOR_NEEDED = 2,
+	MAXIMUM_DISPLAY_MODES = 24,
+};
+
+#define DSP_FUNCTIONS(X) \
+	X(DSpStartup, (void)) \
+	X(DSpShutdown, (void)) \
+	X(DSpGetFirstContext, (unsigned long display, dsp_context *context)) \
+	X(DSpGetNextContext, (dsp_context current, dsp_context *context)) \
+	X(DSpContext_GetAttributes, (dsp_context context, struct dsp_attributes *attributes)) \
+	X(DSpContext_Reserve, (dsp_context context, struct dsp_attributes *attributes)) \
+	X(DSpContext_Release, (dsp_context context)) \
+	X(DSpContext_SetState, (dsp_context context, unsigned long state))
+
+#define X(name, parameters) static pascal long (*p_##name) parameters;
+DSP_FUNCTIONS(X)
+#undef X
+
+static struct
+{
+	bool tried, ready;
+	int count;
+	struct
+	{
+		dsp_context context;
+		struct dsp_attributes attributes;
+	} modes[MAXIMUM_DISPLAY_MODES];
+	/* the one the screen was put in */
+	dsp_context reserved;
+} dsp;
+
+/* the screen as the program found it, while it is in another mode */
+static SDL_DisplayMode found_mode;
+
 static SDL_DisplayMode desktop_mode;
 
-static const SDL_DisplayMode *desktop_mode_read(void)
+static const SDL_DisplayMode *screen_mode_read(void)
 {
 	GDHandle device = GetMainDevice();
 	Rect bounds = (*device)->gdRect;
@@ -313,6 +376,153 @@ static const SDL_DisplayMode *desktop_mode_read(void)
 	desktop_mode.h = bounds.bottom - bounds.top;
 	desktop_mode.pixel_density = 1.0f;
 	return &desktop_mode;
+}
+
+static const SDL_DisplayMode *desktop_mode_read(void)
+{
+	return dsp.reserved ? &found_mode : screen_mode_read();
+}
+
+static void dsp_load(void)
+{
+	ConnectionID library, display_library;
+	SymClass symbol_class;
+	Str255 error_name;
+	Ptr main_address, address;
+	pascal OSErr (*display_id)(GDHandle device, unsigned long *display, Boolean main_if_failed);
+	unsigned long display = 0;
+	dsp_context context = NULL;
+	long error;
+
+	if (dsp.tried)
+		return;
+	dsp.tried = true;
+	if (GetSharedLibrary((ConstStr63Param)"\pDrawSprocketLib", 'pwpc', 1, &library, &main_address, error_name) != noErr)
+	{
+		platform_log("the screen's modes: DrawSprocket is not installed");
+		return;
+	}
+#define X(name, parameters) \
+	{ \
+		static const char text[] = #name; \
+		Str255 pascal_name; \
+		pascal_name[0] = sizeof(text) - 1; \
+		memcpy(pascal_name + 1, text, sizeof(text) - 1); \
+		if (FindSymbol(library, pascal_name, &address, &symbol_class) != noErr) \
+			return; \
+		p_##name = (pascal long (*) parameters)address; \
+	}
+	DSP_FUNCTIONS(X)
+#undef X
+	if ((GetSharedLibrary((ConstStr63Param)"\pDisplayLib", 'pwpc', 1, &display_library, &main_address, error_name) != noErr ||
+		FindSymbol(display_library, (ConstStr255Param)"\pDMGetDisplayIDByGDevice", &address, &symbol_class) != noErr) &&
+		(GetSharedLibrary((ConstStr63Param)"\pInterfaceLib", 'pwpc', 1, &display_library, &main_address, error_name) != noErr ||
+		FindSymbol(display_library, (ConstStr255Param)"\pDMGetDisplayIDByGDevice", &address, &symbol_class) != noErr))
+	{
+		return;
+	}
+	display_id = (pascal OSErr (*)(GDHandle, unsigned long *, Boolean))address;
+	if (display_id(GetMainDevice(), &display, true) != noErr || (error = p_DSpStartup()) != noErr)
+		return;
+	dsp.ready = true;
+	for (error = p_DSpGetFirstContext(display, &context); error == noErr && context;
+		error = p_DSpGetNextContext(context, &context))
+	{
+		struct dsp_attributes attributes;
+		int index, place;
+
+		memset(&attributes, 0, sizeof(attributes));
+		if (p_DSpContext_GetAttributes(context, &attributes) != noErr || attributes.width < 640 ||
+			attributes.height < 480 || !(attributes.display_depths & (16 | 32)))
+			continue;
+		/* (the larger first, as SDL lists them; one of each size, the one
+		with more colors) */
+		for (index = 0; index < dsp.count; index++)
+		{
+			if (dsp.modes[index].attributes.width == attributes.width &&
+				dsp.modes[index].attributes.height == attributes.height)
+				break;
+		}
+		if (index < dsp.count)
+		{
+			if ((attributes.display_depths & 32) > (dsp.modes[index].attributes.display_depths & 32))
+			{
+				dsp.modes[index].context = context;
+				dsp.modes[index].attributes = attributes;
+			}
+			continue;
+		}
+		if (dsp.count == MAXIMUM_DISPLAY_MODES)
+			continue;
+		for (place = 0; place < dsp.count; place++)
+			if (dsp.modes[place].attributes.width * dsp.modes[place].attributes.height < attributes.width * attributes.height)
+				break;
+		memmove(&dsp.modes[place + 1], &dsp.modes[place], (dsp.count - place) * sizeof(dsp.modes[0]));
+		dsp.modes[place].context = context;
+		dsp.modes[place].attributes = attributes;
+		dsp.count++;
+	}
+	{
+		char list[400];
+		int index, used = 0;
+
+		for (index = 0; index < dsp.count && used < (int)sizeof(list) - 24; index++)
+			used += sprintf(list + used, " %lux%lu%s", dsp.modes[index].attributes.width,
+				dsp.modes[index].attributes.height, dsp.modes[index].attributes.display_depths & 32 ? "" : " (16 bits)");
+		platform_log("the screen's modes:%s", used ? list : " none");
+	}
+}
+
+static void display_mode_restore(void)
+{
+	if (!dsp.reserved)
+		return;
+	p_DSpContext_SetState(dsp.reserved, DSP_INACTIVE);
+	p_DSpContext_Release(dsp.reserved);
+	dsp.reserved = NULL;
+}
+
+/* the screen in the mode of this size, or as it was found */
+static void display_mode_set(int width, int height)
+{
+	const SDL_DisplayMode *now = screen_mode_read();
+	struct dsp_attributes attributes;
+	int index;
+	long error;
+
+	if (dsp.reserved && now->w == width && now->h == height)
+		return;
+	display_mode_restore();
+	now = screen_mode_read();
+	if (now->w == width && now->h == height)
+		return;
+	dsp_load();
+	for (index = 0; index < dsp.count; index++)
+	{
+		if ((int)dsp.modes[index].attributes.width == width && (int)dsp.modes[index].attributes.height == height)
+			break;
+	}
+	if (index == dsp.count)
+		return;
+	found_mode = *now;
+	attributes = dsp.modes[index].attributes;
+	attributes.color_needs = DSP_COLOR_NEEDED;
+	attributes.color_table = NULL;
+	attributes.options = 0;
+	attributes.pages = 1;
+	attributes.display_best = attributes.back_buffer_best = attributes.display_depths & 32 ? 32 : 16;
+	attributes.display_depths = attributes.back_buffer_depths = attributes.display_best;
+	error = p_DSpContext_Reserve(dsp.modes[index].context, &attributes);
+	if (error == noErr)
+	{
+		error = p_DSpContext_SetState(dsp.modes[index].context, DSP_ACTIVE);
+		if (error == noErr)
+			dsp.reserved = dsp.modes[index].context;
+		else
+			p_DSpContext_Release(dsp.modes[index].context);
+	}
+	now = screen_mode_read();
+	platform_log("the screen: %dx%d asked for, error %ld, %dx%d now", width, height, error, now->w, now->h);
 }
 
 SDL_DisplayID SDL_GetPrimaryDisplay(void)
@@ -329,7 +539,7 @@ const SDL_DisplayMode *SDL_GetDesktopDisplayMode(SDL_DisplayID display)
 const SDL_DisplayMode *SDL_GetCurrentDisplayMode(SDL_DisplayID display)
 {
 	(void)display;
-	return desktop_mode_read();
+	return screen_mode_read();
 }
 
 enum
@@ -351,30 +561,55 @@ bool SDL_GetDisplayUsableBounds(SDL_DisplayID display, SDL_Rect *bounds)
 
 SDL_DisplayMode **SDL_GetFullscreenDisplayModes(SDL_DisplayID display, int *count)
 {
-	SDL_DisplayMode **result = calloc(1, 2 * sizeof(*result) + sizeof(**result));
+	const SDL_DisplayMode *desktop = desktop_mode_read();
+	SDL_DisplayMode **result, *modes;
+	int index, total;
 
 	(void)display;
+	dsp_load();
+	total = dsp.count ? dsp.count : 1;
+	result = calloc(1, (total + 1) * sizeof(*result) + total * sizeof(**result));
 	if (!result)
 	{
 		SDL_SetError("out of memory");
 		return NULL;
 	}
-	result[0] = (SDL_DisplayMode *)(result + 2);
-	*result[0] = *desktop_mode_read();
+	modes = (SDL_DisplayMode *)(result + total + 1);
+	for (index = 0; index < total; index++)
+	{
+		result[index] = &modes[index];
+		modes[index] = *desktop;
+		if (dsp.count)
+		{
+			modes[index].w = (int)dsp.modes[index].attributes.width;
+			modes[index].h = (int)dsp.modes[index].attributes.height;
+		}
+	}
 	if (count)
-		*count = 1;
+		*count = total;
 	return result;
 }
 
+/* the smallest at least as large, else the screen's own */
 bool SDL_GetClosestFullscreenDisplayMode(SDL_DisplayID display, int width, int height, float refresh_rate,
 	bool high_density, SDL_DisplayMode *closest)
 {
+	int index;
+
 	(void)display;
-	(void)width;
-	(void)height;
 	(void)refresh_rate;
 	(void)high_density;
 	*closest = *desktop_mode_read();
+	dsp_load();
+	for (index = dsp.count - 1; index >= 0; index--)
+	{
+		if ((int)dsp.modes[index].attributes.width >= width && (int)dsp.modes[index].attributes.height >= height)
+		{
+			closest->w = (int)dsp.modes[index].attributes.width;
+			closest->h = (int)dsp.modes[index].attributes.height;
+			break;
+		}
+	}
 	return true;
 }
 
@@ -436,7 +671,7 @@ static void menu_bar_show(bool shown)
 {
 	static short height;
 	static RgnHandle strip;
-	const SDL_DisplayMode *mode = desktop_mode_read();
+	const SDL_DisplayMode *mode = screen_mode_read();
 
 	if (!shown && !strip)
 	{
@@ -484,6 +719,11 @@ its window (port/macos9/src/system.c) */
 void macos9_screen_restore(void)
 {
 	menu_bar_show(true);
+	display_mode_restore();
+	if (dsp.ready)
+		p_DSpShutdown();
+	dsp.ready = false;
+	dsp.count = 0;
 	if (desktop_depth)
 		SetDepth(GetMainDevice(), desktop_depth, 1, 1);
 	desktop_depth = 0;
@@ -518,12 +758,28 @@ static bool window_open(SDL_Window *window, const Rect *bounds, bool fullscreen)
 
 static bool fullscreen_apply(SDL_Window *window, bool fullscreen)
 {
-	const SDL_DisplayMode *mode = desktop_mode_read();
-	Rect screen = { 0, 0, (short)mode->h, (short)mode->w };
+	bool was = (window->flags & SDL_WINDOW_FULLSCREEN) != 0;
+	const SDL_DisplayMode *mode;
+	Rect screen;
 
-	if (fullscreen == ((window->flags & SDL_WINDOW_FULLSCREEN) != 0))
+	if (!fullscreen && !was)
 		return true;
+	if (fullscreen)
+	{
+		mode = window->fullscreen_mode_set ? &window->fullscreen_mode : desktop_mode_read();
+		display_mode_set(mode->w, mode->h);
+	}
+	else
+	{
+		display_mode_restore();
+	}
+	mode = screen_mode_read();
+	if (fullscreen && was && window->width == mode->w && window->height == mode->h)
+		return true;
+	/* (the menu bar's strip is as wide as the screen) */
+	menu_bar_show(true);
 	menu_bar_show(!fullscreen);
+	SetRect(&screen, 0, 0, (short)mode->w, (short)mode->h);
 	if (!window_open(window, fullscreen ? &screen : &window->windowed, fullscreen))
 	{
 		menu_bar_show(fullscreen);
@@ -671,7 +927,7 @@ bool SDL_SetWindowFullscreenMode(SDL_Window *window, const SDL_DisplayMode *mode
 	window->fullscreen_mode_set = mode != NULL;
 	if (mode)
 		window->fullscreen_mode = *mode;
-	return true;
+	return !(window->flags & SDL_WINDOW_FULLSCREEN) || fullscreen_apply(window, true);
 }
 
 const SDL_DisplayMode *SDL_GetWindowFullscreenMode(SDL_Window *window)
@@ -953,7 +1209,9 @@ static void front_changed(bool front)
 	memset(&event, 0, sizeof(event));
 	event.window.windowID = 1;
 	event_push(front ? SDL_EVENT_WINDOW_FOCUS_GAINED : SDL_EVENT_WINDOW_FOCUS_LOST, &event);
-	/* (another program needs its menus) */
+	/* (another program needs its menus, and the screen as it was) */
+	if (dsp.reserved)
+		p_DSpContext_SetState(dsp.reserved, front ? DSP_ACTIVE : DSP_PAUSED);
 	if (the_window && (the_window->flags & SDL_WINDOW_FULLSCREEN))
 		menu_bar_show(!front);
 }
@@ -1234,12 +1492,15 @@ SDL_GLContext SDL_GL_CreateContext(SDL_Window *window)
 	int stencil = hint_number(RETRO_SDL_HINT_GL_MINIMUM_STENCIL, gl_attributes.stencil);
 	static const struct
 	{
-		bool depth, stencil, accelerated;
+		/* (the depth wanted at least; 0: what the hint asked) */
+		int depth;
+		bool stencil, accelerated;
 		int pixel;
 	} tries[] =
 	{
-		{ true, true, true, 0 }, { true, true, true, 32 }, { true, false, true, 0 }, { true, false, true, 32 },
-		{ false, true, true, 0 }, { false, false, true, 0 }, { false, false, false, 0 },
+		{ 24, true, true, 0 }, { 24, false, true, 0 }, { 24, false, true, 32 }, { 0, true, true, 0 },
+		{ 0, true, true, 32 }, { 0, false, true, 0 }, { 0, false, true, 32 }, { 16, false, true, 0 },
+		{ 16, false, false, 0 },
 	};
 	agl_format format = NULL;
 	int attempt;
@@ -1256,7 +1517,7 @@ SDL_GLContext SDL_GL_CreateContext(SDL_Window *window)
 		attributes[count++] = AGL_RGBA;
 		attributes[count++] = AGL_DOUBLEBUFFER;
 		attributes[count++] = AGL_DEPTH_SIZE;
-		attributes[count++] = tries[attempt].depth ? depth : 16;
+		attributes[count++] = tries[attempt].depth ? tries[attempt].depth : depth;
 		if (tries[attempt].stencil)
 		{
 			attributes[count++] = AGL_STENCIL_SIZE;
