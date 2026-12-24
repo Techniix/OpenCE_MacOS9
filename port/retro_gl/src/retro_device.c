@@ -1741,6 +1741,9 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 				(unsigned long)(statistics.pixel_time / frames / 1000000),
 				(unsigned long)(statistics.submit_time / frames / 1000000),
 				(unsigned long)(statistics.swap_time / frames / 1000000));
+			platform_log("Direct3D: %lu draws a frame judged anew, %lu runs of the combiners",
+				retro_pixel_statistics.judged / frames, retro_pixel_statistics.combiner_runs / frames);
+			memset(&retro_pixel_statistics, 0, sizeof(retro_pixel_statistics));
 			statistics.draws = statistics.skipped = statistics.vertices = statistics.frames = 0;
 			statistics.vertex_time = statistics.pixel_time = statistics.submit_time = statistics.swap_time = 0;
 			statistics.frames_time = statistics.slowest = 0;

@@ -224,6 +224,10 @@ static void final_input(const float (*registers)[4], unsigned long input, int al
 
 /* what the pixel shader makes of these inputs (each RGBA, 0 to 1): the
 diffuse and specular colors, the fog factor and the four textures */
+/* for the log: what was judged and how often the combiners ran on the
+processor since it was last asked */
+struct retro_pixel_statistics retro_pixel_statistics;
+
 static void combiners_run(const float *diffuse, const float *specular, float fog_factor, const float (*textures)[4],
 	float *result)
 {
@@ -240,6 +244,7 @@ static void combiners_run(const float *diffuse, const float *specular, float fog
 	unsigned long stage;
 	int component;
 
+	retro_pixel_statistics.combiner_runs++;
 	memset(registers, 0, sizeof(registers));
 	retro_color_to_floats(state[D3DRS_FOGCOLOR], registers[_register_fog]);
 	registers[_register_fog][3] = unit_clamp(fog_factor);
@@ -713,8 +718,6 @@ struct judgement
 	unsigned char fog, used;
 	signed char kinds[D3DTSS_MAXSTAGES];
 	unsigned char parts[D3DTSS_MAXSTAGES];
-	/* the scale of the units given these stages; 0 not yet known */
-	unsigned char scales[16];
 	float textures[4][4];
 };
 
@@ -730,6 +733,23 @@ static DWORD coarse(DWORD color)
 			steps[index] = (unsigned char)(index == 255 ? 7 : 1 + index / 43);
 	return (DWORD)steps[color >> 24 & 0xff] << 24 | (DWORD)steps[color >> 16 & 0xff] << 16 |
 		(DWORD)steps[color >> 8 & 0xff] << 8 | steps[color & 0xff];
+}
+
+/* nothing, something and all: what a texture does is judged with these, as
+it does the same at any brightness between, and the combiners run on the processor
+only for the first draw of each kind */
+static DWORD plain(DWORD color)
+{
+	DWORD result = 0;
+	int shift;
+
+	for (shift = 0; shift < 32; shift += 8)
+	{
+		DWORD byte = color >> shift & 0xff;
+
+		result |= (byte == 0 ? 0 : byte == 0xff ? 0xff : 0x99) << shift;
+	}
+	return result;
 }
 
 /* what the stages beside the judged one are taken for: white, or their
@@ -780,44 +800,101 @@ static BOOL shows_with(const struct retro_vertex *vertex, int stage, int mask, f
 
 /* two textures of which a third's alpha takes one or the other (the sand and
 the grass of a ground): the units would multiply both, so only the one that
-most of the mask takes is drawn, everywhere */
-static void judge_blends(const struct retro_vertex *vertex, const struct judgement *key, struct judgement *found)
+most of the mask takes is drawn, everywhere. Which they are is the shader's
+alone: found once for each, which takes some hundred runs */
+struct blend
 {
+	unsigned long shader;
+	unsigned char known, blends, one, other, mask;
+};
+
+static const struct blend *blend_find(const struct retro_vertex *vertex, unsigned long shader)
+{
+	enum { COUNT = 256 };
+	static struct blend blends[COUNT];
+	struct blend *blend = &blends[(shader ^ shader >> 16) % COUNT];
 	int mask, one, other;
 
-	neighbours_set(key, FALSE);
-	for (one = 0; one < D3DTSS_MAXSTAGES; one++)
+	if (blend->known && blend->shader == shader)
+		return blend;
+	memset(blend, 0, sizeof(*blend));
+	blend->shader = shader;
+	blend->known = TRUE;
+	for (mask = 0; mask < D3DTSS_MAXSTAGES && !blend->blends; mask++)
 	{
-		if (found->kinds[one] != _stage_modulate || !(found->parts[one] & _part_color))
-			continue;
-		for (other = 0; other < D3DTSS_MAXSTAGES; other++)
-		{
-			if (other == one || found->kinds[other] != _stage_modulate || !(found->parts[other] & _part_color))
-				continue;
-			for (mask = 0; mask < D3DTSS_MAXSTAGES; mask++)
-			{
-				float taken;
+		BOOL with_white[4], with_black[4];
 
-				if (!shows_with(vertex, one, mask, 1.0f) || shows_with(vertex, one, mask, 0.0f) ||
-					shows_with(vertex, other, mask, 1.0f) || !shows_with(vertex, other, mask, 0.0f))
+		for (one = 0; one < D3DTSS_MAXSTAGES; one++)
+		{
+			with_white[one] = shows_with(vertex, one, mask, 1.0f);
+			with_black[one] = shows_with(vertex, one, mask, 0.0f);
+		}
+		for (one = 0; one < D3DTSS_MAXSTAGES && !blend->blends; one++)
+		{
+			for (other = 0; other < D3DTSS_MAXSTAGES && !blend->blends; other++)
+			{
+				if (with_white[one] && !with_black[one] && !with_white[other] && with_black[other])
 				{
-					continue;
+					blend->blends = TRUE;
+					blend->one = (unsigned char)one;
+					blend->other = (unsigned char)other;
+					blend->mask = (unsigned char)mask;
 				}
-				taken = averages[mask][3] >= 0.5f ? 1.0f : 0.0f;
-				found->kinds[taken > 0.0f ? other : one] = _stage_unused;
-				found->textures[mask][3] = taken;
-				return;
 			}
 		}
+	}
+	return blend;
+}
+
+static void judge_blends(const struct retro_vertex *vertex, const struct judgement *key, struct judgement *found)
+{
+	const struct blend *blend;
+	int stage, colored = 0;
+	float taken;
+
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+		colored += found->kinds[stage] == _stage_modulate && found->parts[stage] & _part_color;
+	if (colored < 2)
+		return;
+	neighbours_set(key, FALSE);
+	blend = blend_find(vertex, key->shader);
+	if (!blend->blends || found->kinds[blend->one] != _stage_modulate || !(found->parts[blend->one] & _part_color) ||
+		found->kinds[blend->other] != _stage_modulate || !(found->parts[blend->other] & _part_color))
+	{
+		return;
+	}
+	taken = averages[blend->mask][3] >= 0.5f ? 1.0f : 0.0f;
+	found->kinds[taken > 0.0f ? blend->other : blend->one] = _stage_unused;
+	found->textures[blend->mask][3] = taken;
+}
+
+/* the combiners' constants from these, those there put aside */
+static void constants_swap(const DWORD *constants, DWORD *aside)
+{
+	static const int others[3] = { D3DRS_PSFINALCOMBINERCONSTANT0, D3DRS_PSFINALCOMBINERCONSTANT1, D3DRS_FOGCOLOR };
+	DWORD *state = D3D__RenderState;
+	int index;
+
+	for (index = 0; index < 19; index++)
+	{
+		DWORD *at = &state[index < 8 ? D3DRS_PSCONSTANT0_0 + index : index < 16 ? D3DRS_PSCONSTANT1_0 + index - 8 :
+			others[index - 16]];
+
+		if (aside)
+			aside[index] = *at;
+		*at = constants[index];
 	}
 }
 
 static struct judgement *judgement_find(const struct retro_vertex *vertex, unsigned long registers)
 {
-	enum { COUNT = 512 };
+	enum { COUNT = 1024, WAYS = 4 };
+	static unsigned next;
 	static struct judgement judgements[COUNT];
 	const DWORD *state = D3D__RenderState;
 	struct judgement key, *found;
+	struct retro_vertex canonical = *vertex;
+	DWORD constants[19];
 	unsigned long hash;
 	int index, stage, look, added = 0, now = 0;
 	BOOL kept = FALSE, hidden;
@@ -826,18 +903,22 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	key.shader = retro_pixel_hash();
 	for (index = 0; index < 8; index++)
 	{
-		key.constants[index] = coarse(state[D3DRS_PSCONSTANT0_0 + index]);
-		key.constants[8 + index] = coarse(state[D3DRS_PSCONSTANT1_0 + index]);
+		key.constants[index] = plain(state[D3DRS_PSCONSTANT0_0 + index]);
+		key.constants[8 + index] = plain(state[D3DRS_PSCONSTANT1_0 + index]);
 	}
-	key.constants[16] = coarse(state[D3DRS_PSFINALCOMBINERCONSTANT0]);
-	key.constants[17] = coarse(state[D3DRS_PSFINALCOMBINERCONSTANT1]);
-	key.constants[18] = coarse(state[D3DRS_FOGCOLOR]);
+	key.constants[16] = plain(state[D3DRS_PSFINALCOMBINERCONSTANT0]);
+	key.constants[17] = plain(state[D3DRS_PSFINALCOMBINERCONSTANT1]);
+	key.constants[18] = plain(state[D3DRS_FOGCOLOR]);
 	for (index = 0; index < 4; index++)
 	{
-		key.diffuse[index] = (unsigned char)coarse(vertex->diffuse[index]);
-		key.specular[index] = (unsigned char)coarse(vertex->specular[index]);
+		key.diffuse[index] = (unsigned char)plain(vertex->diffuse[index]);
+		key.specular[index] = (unsigned char)plain(vertex->specular[index]);
 	}
-	key.fog = (unsigned char)coarse((DWORD)(unit_clamp(vertex->fog) * 255.0f));
+	key.fog = (unsigned char)plain((DWORD)(unit_clamp(vertex->fog) * 255.0f));
+	memcpy(canonical.diffuse, key.diffuse, sizeof(canonical.diffuse));
+	memcpy(canonical.specular, key.specular, sizeof(canonical.specular));
+	canonical.fog = (float)key.fog / 255.0f;
+	vertex = &canonical;
 	/* a texture that no unit draws has one color, its average: one of a kind
 	that OpenGL 1.1 has not (a cube map, what a bump map moves), or one too
 	many for the units, such as the mask of where a model shines and glows */
@@ -881,10 +962,16 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
 		hash = (hash ^ (key.averages[stage][0] | key.averages[stage][1] << 8 | key.averages[stage][2] << 16 |
 			(unsigned long)key.averages[stage][3] << 24)) * 16777619UL;
-	found = &judgements[(hash ^ hash >> 16) % COUNT];
-	if (!memcmp(found, &key, offsetof(struct judgement, kinds)))
-		return found;
+	/* (four places for each: with one, two draws of every frame that shared
+	it were judged again every frame) */
+	found = &judgements[(hash ^ hash >> 16) % (COUNT / WAYS) * WAYS];
+	for (index = 0; index < WAYS; index++)
+		if (!memcmp(&found[index], &key, offsetof(struct judgement, kinds)))
+			return &found[index];
+	found += next++ % WAYS;
 	*found = key;
+	retro_pixel_statistics.judged++;
+	constants_swap(key.constants, constants);
 	textures_white(found->textures);
 	for (look = 0; look < 2 && (!kept || hidden); look++)
 	{
@@ -933,7 +1020,34 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 		added = now;
 	}
 	judge_blends(vertex, &key, found);
+	constants_swap(constants, NULL);
 	return found;
+}
+
+/* shader_scale, kept: it goes by how bright the draw is, in coarse steps */
+static int scale_find(const struct judgement *judged, const struct retro_vertex *vertex, unsigned long stages)
+{
+	enum { COUNT = 1024 };
+	static struct { unsigned long hash; int scale; } kept[COUNT];
+	const DWORD *state = D3D__RenderState;
+	unsigned long hash = (2166136261UL ^ judged->shader) * 16777619UL;
+	int index;
+
+	hash = (hash ^ stages) * 16777619UL;
+	for (index = 0; index < 8; index++)
+		hash = ((hash ^ coarse(state[D3DRS_PSCONSTANT0_0 + index])) * 16777619UL ^
+			coarse(state[D3DRS_PSCONSTANT1_0 + index])) * 16777619UL;
+	for (index = 0; index < 4; index++)
+		hash = (hash ^ (coarse(vertex->diffuse[index]) | coarse(vertex->specular[index]) << 8 |
+			(unsigned long)judged->averages[index][0] << 16)) * 16777619UL;
+	hash |= 1;
+	index = (int)((hash ^ hash >> 16) >> 1 & (COUNT - 1));
+	if (kept[index].hash != hash)
+	{
+		kept[index].hash = hash;
+		kept[index].scale = shader_scale(vertex, stages);
+	}
+	return kept[index].scale;
 }
 
 int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vertex *first_vertex)
@@ -1017,10 +1131,10 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 	setup->units = unit;
 	if (scaled_unit >= 0 && retro_gl_capabilities.env_combine)
 	{
-		if (!judged->scales[scaled_stages])
-			judged->scales[scaled_stages] = (unsigned char)shader_scale(first_vertex, scaled_stages);
-		if (judged->scales[scaled_stages] > 1)
-			unit_multiply(scaled_unit, judged->parts[setup->unit_stage[scaled_unit]], judged->scales[scaled_stages]);
+		int scale = scale_find(judged, first_vertex, scaled_stages);
+
+		if (scale > 1)
+			unit_multiply(scaled_unit, judged->parts[setup->unit_stage[scaled_unit]], scale);
 	}
 	/* (the units the draw leaves out, off) */
 	for (stage = unit; stage < retro_gl_capabilities.texture_units; stage++)

@@ -198,6 +198,10 @@ struct retro_pixel_setup
 	int passes;
 };
 
+extern struct retro_pixel_statistics
+{
+	unsigned long judged, combiner_runs;
+} retro_pixel_statistics;
 /* the shader's combiners, as a number (each logged once by it) */
 unsigned long retro_pixel_hash(void);
 int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vertex *first_vertex);
