@@ -79,7 +79,10 @@ def translate(target, arguments):
             pass
         elif target == "ppc" and argument == "port/linux/include/halo_linux_prefix.h":
             # (MSVC's _itoa, not the glibc function of that name)
-            out += [MAC_PREFIX, "-D_itoa=halo_itoa", "-D_itow=halo_itow"]
+            prefix = MAC_PREFIX
+            if "-DHALO_LINUX_PLATFORM_LAYER" in arguments:
+                prefix = "port/macos9/include/halo_macos9_platform_prefix.h"
+            out += [prefix, "-Iport/macos9/include/posix", "-D_itoa=halo_itoa", "-D_itow=halo_itow"]
         else:
             out.append(argument.replace("build/linux/", f"{BENCH}/{target}/")
                        if target == "ppc" and "semantics" in argument else argument)
@@ -104,6 +107,8 @@ def build(target, release, jobs):
         units["port/macos9/src/msvc_gcc.c"] = ["-O2"]
         # the Mac's memory: a window anywhere, and pages it can not protect
         units["port/macos9/src/window.c"] = ["-O2"]
+        # and its threads, which give way to each other
+        units["port/macos9/src/threads.c"] = ["-O2", "-D_GNU_SOURCE", "-Iport/macos9/include/posix"]
         units["port/macos9/src/memory_watch.c"] = units.pop("port/linux/src/memory_watch.c")
         # (graphics drivers' files: it finds glibc's open with dlsym, which a
         # static program has not)
@@ -143,6 +148,8 @@ def build(target, release, jobs):
     listing = objects / "objects.txt"
     listing.write_text("\n".join(json.dumps(output) for *_, output in results))
     code = subprocess.run([*compiler, *(["-static"] if target == "ppc" else []), "-no-pie", "-g", "-Wl,--gc-sections", "-Wl,--wrap=objects_update",
+                           # (SDL's waits too: port/macos9/src/threads.c)
+                           *(["-Wl,--wrap=SDL_Delay", "-Wl,--wrap=SDL_DelayPrecise"] if target == "ppc" else []),
                            "-o", str(program), f"@{listing}",
                            str(library), "-lm", "-lpthread", "-ldl", *(["-latomic"] if target == "ppc" else [])], capture_output=True, text=True)
     lines = [line for line in code.stderr.splitlines() if "statically linked" not in line and "In function" not in line]
