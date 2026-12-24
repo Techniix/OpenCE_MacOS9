@@ -73,6 +73,7 @@ enum
 	X(void, glVertex2f, (float x, float y)) \
 	X(void, glReadPixels, (int x, int y, int width, int height, unsigned format, unsigned type, void *pixels)) \
 	X(void, glFinish, (void)) \
+	X(void, glBlendFunc, (unsigned source, unsigned destination)) \
 	X(unsigned char, aglDescribePixelFormat, (agl_format format, int attribute, int *value)) \
 	X(agl_format, aglNextPixelFormat, (agl_format format)) \
 	X(void, glClearDepth, (double depth)) \
@@ -372,6 +373,48 @@ static void formats_list(void)
 	p_aglGetError();
 }
 
+/* a texture of one colour and alpha */
+static void texture_alpha(int unit, int red, int alpha)
+{
+	unsigned char texels[4 * 4 * 4];
+	int i;
+
+	texture(unit, 0, 0, 0);
+	for (i = 0; i < 16; i++)
+	{
+		texels[i * 4] = texels[i * 4 + 1] = texels[i * 4 + 2] = red;
+		texels[i * 4 + 3] = alpha;
+	}
+	p_glTexImage2D(GL_TEXTURE_2D, 0, 0x8056, 4, 4, 0, GL_RGBA, GL_UNSIGNED_BYTE, texels); /* GL_RGBA4 */
+}
+
+/* what alpha the units give, seen by blending with it: the second texture
+added, its alpha multiplied, as GL_ADD has it */
+static void alpha_tests(int units, int combiners)
+{
+	if (units < 2)
+		return;
+	p_glEnable(0x0BE2); /* GL_BLEND */
+	p_glBlendFunc(0x0302, 0); /* GL_SRC_ALPHA, GL_ZERO */
+	texture_alpha(1, 136, 255);
+	texture_alpha(0, 119, 136);
+	check("alpha of the first texture", 255, 255, 255, 33, 33, 33);
+	texture_alpha(1, 136, 136);
+	p_glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
+	texture_alpha(0, 119, 255);
+	check("added, the second's alpha", 255, 255, 255, 136, 136, 136);
+	texture_alpha(1, 136, 255);
+	p_glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
+	texture_alpha(0, 119, 136);
+	check("added, the first's alpha", 255, 255, 255, 136, 136, 136);
+	texture_alpha(1, 136, 0);
+	p_glTexEnvi(GL_TEXTURE_ENV, GL_TEXTURE_ENV_MODE, GL_ADD);
+	texture_alpha(0, 119, 255);
+	check("added, the second transparent", 255, 255, 255, 0, 0, 0);
+	(void)combiners;
+	p_glDisable(0x0BE2);
+}
+
 static void drawing_tests(int units)
 {
 	static const float quarter[4] = {0.25f, 0.25f, 0.25f, 1.0f};
@@ -423,6 +466,7 @@ static void drawing_tests(int units)
 		combine(GL_DOT3_RGB, GL_TEXTURE, GL_PRIMARY_COLOR, 0, 1);
 		check("dot product (bump maps)", 128, 128, 255, 255, 255, 255);
 	}
+	alpha_tests(units, combiners);
 	depth_tests();
 	line("%s", failures ? "Some of these are wrong: the renderer must avoid them here." : "All correct.");
 }

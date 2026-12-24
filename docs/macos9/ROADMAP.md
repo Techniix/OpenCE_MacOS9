@@ -4,7 +4,7 @@
 - [x] Compile `port/retro_gl` and `port/retro_sdl/src/common.c` for PowerPC
 - [x] Compile the platform layer (`port/linux/src`) for PowerPC
 - [x] OpenGL probe: write and build it
-- [ ] Run the probe in EncoreOS with its ATI Radeon 3D card
+- [x] Run the probe in EncoreOS with its ATI Radeon 3D card
 - [ ] Reports from real Macs: Rage 128, Radeon, GeForce 2 MX and later
 - [ ] Log every pixel shader the game uses (desktop build, with maps) and sort them by what a card can do
 - [x] Big-endian map converter, checked against the game's structures and on made-up maps
@@ -14,7 +14,7 @@
 - [x] Mac OS 9 platform base: files, time, memory, threads, window, input, sound
 - [x] Link the application
 - [x] Run the application in the test Toolbox: menus, keyboard, sound, a campaign level
-- [ ] Run it in EncoreOS: main menu, then Blood Gulch alone
+- [x] Run it on Mac OS 9.2.2 in EncoreOS: main menu, campaign, Blood Gulch alone
 - [ ] Speed: fewer vertices through the processor, static geometry prepared once
 - [ ] Fog, blob shadows, detail pass
 - [ ] Display modes of its own, gamepads (InputSprocket)

@@ -1545,6 +1545,11 @@ void WINAPI D3DDevice_Clear(DWORD count, CONST D3DRECT *rectangles, DWORD flags,
 		screen_rectangle((long)device.viewport.X, (long)device.viewport.Y, (long)device.viewport.Width,
 			(long)device.viewport.Height, scissor);
 		RGL.rgl_glScissor(scissor[0], scissor[1], scissor[2], scissor[3]);
+		/* (the whole window, most clears: without the scissor, which the cards'
+		fast clears are for) */
+		if (!device.viewport.X && !device.viewport.Y && device.viewport.Width >= SCREEN_WIDTH &&
+			device.viewport.Height >= SCREEN_HEIGHT)
+			RGL.rgl_glDisable(RGL_SCISSOR_TEST);
 		RGL.rgl_glClear(mask);
 		return;
 	}

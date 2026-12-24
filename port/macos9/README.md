@@ -5,9 +5,10 @@ A build of OpenCE for Mac OS 9 on PowerPC (G3 and G4). It starts from
 renderer (`port/retro_gl`), SDL layer (`port/retro_sdl`) and tag relocation
 were written to be shared with it.
 
-It builds into an application that starts, draws its menus, takes the
-keyboard, plays its sound and loads a campaign level in the test Toolbox
-(below). **It has not been run on Mac OS 9 yet**, in EncoreOS or on a Mac.
+It runs on Mac OS 9.2.2: the menus, a campaign level and Blood Gulch, with the
+keyboard, the mouse and Apple's OpenGL on an ATI Radeon. **So far only in
+EncoreOS, whose Radeon is emulated; not on a Mac yet**, and it is slow
+(2 to 3 frames a second in Blood Gulch, on an emulated processor).
 
 ## Target and testing
 
@@ -30,12 +31,12 @@ which runs Mac OS 9.2.2 with Apple's own ATI drivers on an emulated Radeon
 | --- | --- |
 | Building (`build.py`) | All 754 units compile and link with Retro68 into `Halo.bin` (MacBinary) and `Halo.dsk`: 12 MB of code, 34 MB of data. |
 | Byte order | The 24 retail maps convert, and the game's tag validator finds nothing to correct in them on a big-endian PowerPC. The game plays the same on x86 and PowerPC, tick by tick, on every campaign level but one (`a30`: one bullet's direction, in its last digit). |
-| Files, memory, threads, clocks (`src/`) | Work in the test Toolbox. |
-| Window, keyboard, mouse, OpenGL, sound (`port/retro_sdl/src/macos9.c`) | Drawing, the keyboard and sound work in the test Toolbox; the mouse, full screen and switching to other programs are untried. No gamepads. |
-| Renderer (`port/retro_gl`) | The main menu comes out the same from the x86 and PowerPC builds. Untried on a card. It transforms vertices on the processor, 70,000 of them a frame outdoors: its speed is the next work. |
+| Files, memory, threads, clocks (`src/`) | Work on 9.2.2. |
+| Window, keyboard, mouse, OpenGL, sound (`port/retro_sdl/src/macos9.c`) | Work on 9.2.2, full screen, and the desktop comes back as it was; the sound has not been listened to, nor switching to other programs tried. No gamepads. |
+| Renderer (`port/retro_gl`) | The main menu comes out the same from the x86 and PowerPC builds. It draws the same through ATI's OpenGL 1.1 (two texture units, `GL_EXT_texture_env_combine`, a depth buffer of 16 bits, no stencil). It transforms vertices on the processor, 70,000 of them a frame outdoors: its speed is the next work. |
 | Network | A machine alone, for games on one machine. Messages and saved games are in PowerPC's byte order, so not yet for play with other builds. Open Transport is not started. |
 | Movies (Bink) | Skipped. |
-| OpenGL probe (`probe/`) | Builds into a Mac application. Not run yet. |
+| OpenGL probe (`probe/`) | Runs on 9.2.2; its report for a Radeon is what the renderer was fitted to. |
 
 ## Running it
 
@@ -44,7 +45,7 @@ On a disk that can be written, with 500 MB free, a folder with:
     Halo                the application, from Halo.dsk
     maps/               converted maps (below): ui.map, and the levels wanted
 
-The machine needs Mac OS 8.6 or later, OpenGL 1.2 and an accelerated card,
+The machine needs Mac OS 8.6 or later, OpenGL and an accelerated card,
 and 256 MB of memory: the application takes 64 to 96 MB, and 88 MB more of
 what no program has. It writes `config.toml` (its settings), `Saved Games`
 and `Halo Log.txt` beside itself; the log is what to send with a report. A
@@ -166,8 +167,9 @@ the card:
 | `GL_ARB_texture_env_dot3` | Radeon, GeForce 2 MX and later |
 | `GL_NV_register_combiners` | GeForce 2 MX and later: the closest to the Xbox's own |
 
-**Not confirmed for Mac OS 9.** Apple's table is for Mac OS X, and Mac OS
-9.2.2 has OpenGL 1.2.4. The probe (above) answers it for each machine;
+Apple's table is for Mac OS X. On Mac OS 9.2.2 the Radeon's driver (OpenGL
+1.1, ATI 6.42) has `GL_EXT_texture_env_combine` and none of the others. The
+probe (above) answers it for each machine;
 `retro_gl` already picks what it uses from the extension string.
 
 `port/linux/src/nv2a_psh.c` decodes every texture stage and combiner setting,
