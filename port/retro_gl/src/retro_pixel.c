@@ -544,7 +544,7 @@ static void unit_select(int unit)
 		RGL.rgl_glActiveTextureARB(RGL_TEXTURE0 + unit);
 }
 
-/* a unit's multiplication: of the parts the shader multiplies, by 1, 2 or 4 */
+/* a unit's multiplication: of the parts the shader multiplies, by 1 or 2 */
 static void unit_multiply(int unit, int parts, int scale)
 {
 	unit_select(unit);
@@ -567,7 +567,8 @@ static void unit_multiply(int unit, int parts, int scale)
 }
 
 /* how much brighter the shader is with its textures at half than its white
-result times those halves, which is what the units draw: 1, 2 or 4 */
+result times those halves, which is what the units draw: 1 or 2 (the most any of its blends
+gives; what seems more is the white result, cut off at 1) */
 static int shader_scale(const struct retro_vertex *vertex, unsigned long stages)
 {
 	float diffuse[4], specular[4], textures[4][4], white[4], half[4], share = 1.0f, most = 0.0f;
@@ -590,7 +591,7 @@ static int shader_scale(const struct retro_vertex *vertex, unsigned long stages)
 		if (white[component] > 0.02f && half[component] / (white[component] * share) > most)
 			most = half[component] / (white[component] * share);
 	}
-	return most > 3.0f ? 4 : most > 1.5f ? 2 : 1;
+	return most > 1.5f ? 2 : 1;
 }
 
 static void unit_texture(int unit, int stage, const struct retro_texture *texture, RGLint environment)
