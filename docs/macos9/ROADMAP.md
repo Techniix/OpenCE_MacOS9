@@ -16,10 +16,17 @@
 - [x] Run the application in the test Toolbox: menus, keyboard, sound, a campaign level
 - [x] Run it on Mac OS 9.2.2 in EncoreOS: main menu, campaign, Blood Gulch alone
 - [x] Speed: shaders compiled to PowerPC code, only the vertices used, textures within the card's memory
+- [x] Speed: three levels of detail, chosen by the processor and the card; each shader judged once
 - [ ] Speed: static geometry prepared once, more of the combiners on the card
+- [x] Compare scenes with the PC's own renderer (`bench_game.py --window`): the HUD's meters, skies, grounds of two details, plasma, sun
 - [ ] Fog, blob shadows, detail pass
 - [x] Display modes of its own (DrawSprocket)
-- [ ] Gamepads (InputSprocket)
-- [ ] Network messages, saved games and profiles in the other builds' byte order
-- [ ] Open Transport; join a LAN game with a desktop OpenCE
+- [x] Gamepads (InputSprocket), also plugged in while the game runs
+- [x] Network messages in the other builds' byte order, network version 44 (plays 43 to 46)
+- [x] Open Transport: system link with other Macs' and PCs' OpenCE, hosting and joining
+- [x] Icon, menus, About box, switching to other programs
+- [x] Map converter in the browser: disc image or maps folder to CDs for the Mac ([port/macos9/converter](../../port/macos9/converter/README.md))
+- [ ] Network play of vehicles, co-op and every game type, tested between machines
+- [ ] Custom Edition maps, up to what a Mac's memory holds
+- [ ] Saved games and profiles in the other builds' byte order
 - [ ] Test on real G3 and G4 machines ([TESTING.md](TESTING.md))

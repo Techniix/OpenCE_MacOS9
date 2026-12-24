@@ -62,9 +62,12 @@ skips opening a device; audio.channels chooses stereo or 5.1
 #include <time.h>
 #include <unistd.h>
 
-/* (Macs' sound chips play 44.1 kHz) */
+/* (Macs' sound chips play 44.1 kHz; a slow processor mixes half of that,
+which the Sound Manager doubles) */
 #ifdef macintosh
-#define OUTPUT_RATE 44100
+extern int retro_machine_slow(void);
+static int output_rate = 44100;
+#define OUTPUT_RATE output_rate
 #else
 #define OUTPUT_RATE 48000
 #endif
@@ -1639,6 +1642,10 @@ static void audio_start(void)
 	master_volume = (float)config_real("audio.volume");
 	reverb_enabled = config_boolean("audio.reverb");
 	resampler_mode = resampler_mode_read();
+#ifdef macintosh
+	if (retro_machine_slow())
+		output_rate = 22050;
+#endif
 	resampler_initialize();
 	resampler_phases_initialize();
 	reverb_initialize();

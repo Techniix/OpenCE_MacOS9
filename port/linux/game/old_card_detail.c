@@ -19,6 +19,7 @@ do best without, dimmest first.
 
 extern boolean render_shadows;
 extern boolean models_two_sided_at_once;
+extern boolean models_simplest_first;
 
 /* ---------- public code */
 
@@ -40,6 +41,7 @@ void old_card_detail_apply(int detail)
 	}
 	if (detail < 1)
 	{
+		models_simplest_first = TRUE;
 		rasterizer_debug_options.draw_environment_diffuse_lights = FALSE;
 		rasterizer_debug_options.draw_detail_objects = FALSE;
 	}

@@ -21,11 +21,13 @@ The first start takes longer, and so does the first start of each level.
 
 ## Converting the maps
 
-The maps of the Xbox game, from your own disc, are converted on any computer with Python 3 and numpy:
+The maps of the Xbox game, from your own disc, are converted on any computer with a browser: open "Halo Disc to Mac.html" (built from `port/macos9/converter`), give it the disc's image or its maps folder, and burn the CDs or copy the folder it makes. Everything happens on that computer; nothing is sent anywhere. Opened from a CD, the game asks to be copied to the hard disk.
+
+With Python 3 and numpy instead:
 
     python3 port/macos9/tools/map_swap.py maps/*.map -o converted
 
-Maps of Halo PC or Custom Edition do not work.
+Maps of Halo PC, Custom Edition or the Master Chief Collection do not work.
 
 ## Keys
 
@@ -33,6 +35,8 @@ Maps of Halo PC or Custom Edition do not work.
 - Fire: the mouse button. Grenade: G. Melee: F. Reload: R. Zoom: Z
 - Switch weapon: 1. Switch grenade: X. Action (pick up, enter, open): E. Flashlight: Q
 - Pause: Escape. Quit: Command-Q
+
+A USB gamepad works too, as the Xbox's: sticks, triggers and buttons. If its buttons are not where they should be, change them in the game's controller settings, and send "Halo Log.txt" with the pad's name.
 
 A mouse with one button does for all of it. In the menus, use the arrow keys, Return and Escape, or the mouse.
 
@@ -42,6 +46,7 @@ Many are in the game's menus. All are in config.toml, which the game writes besi
 
 - display.resolution: "640x480" to begin with. "800x600" and "1024x768" are sharper and slower
 - display.mode: "fullscreen", or "windowed" to run in a window of the desktop
+- display.old_card_detail: "auto" chooses by the processor and the card. "full", "reduced" and "low" say which: low leaves out grass, reflections and distant small things
 - display.texture_memory: 0 uses what the card says it has. Try 8 when textures make it stutter
 - display.show_fps: true shows frames a second
 - audio.reverb: true has the echo of rooms, for a fast G4
@@ -57,7 +62,7 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 - It is slow in the campaign's larger scenes.
 - Fog, object shadows and the finest surface detail are missing or simpler than on the Xbox. Water is flat.
 - Movies are skipped.
-- No play over a network yet, only on one Mac. No gamepads.
+- Network play (Multiplayer, System Link) is new: Blood Gulch slayer was played with PCs; vehicles, co-op and other game types were not tried between machines.
 - Saved games are only for the Mac version.
 
 ## What to try
@@ -69,7 +74,9 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 5. Pause, quit to the menu, start another level.
 6. Command-Q: does the desktop come back as it was, at its own size?
 7. Start again and load the saved game.
-8. If all is well: 800x600, a longer game, other levels.
+8. With a second Mac or a PC with OpenCE on the same network: Multiplayer, System Link, one creates a game and the other joins.
+9. Command-Tab to the Finder and back while playing.
+10. If all is well: 800x600, a longer game, other levels.
 
 ## What to send
 

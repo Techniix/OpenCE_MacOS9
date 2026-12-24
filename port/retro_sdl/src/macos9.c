@@ -1596,17 +1596,32 @@ static void memory_find(SDL_Window *window)
 /* what display.old_card_detail's "auto" is here (port/retro_gl): 2 all, 1
 reduced, 0 low. A G3's processor does all of the vertices' work, without the
 G4's vector unit in ATI's driver either */
+static unsigned long processor_find(long *processor)
+{
+	long clock = 0;
+
+	/* (Gestalt's native processor, 0x10C the first G4; its clock, in Hz) */
+	*processor = 0;
+	Gestalt('cput', processor);
+	Gestalt('pclk', &clock);
+	return (unsigned long)clock / 1000000;
+}
+
+/* for the sound (dsound_sdl.c), before there is a card */
+int retro_machine_slow(void)
+{
+	long processor;
+
+	return processor_find(&processor) < 600 || processor < 0x010C;
+}
+
 int retro_machine_detail(void)
 {
-	long processor = 0, clock = 0;
-	unsigned long megahertz;
+	long processor;
+	unsigned long megahertz = processor_find(&processor);
 	int detail;
 	bool small_card = retro_gl_texture_memory && retro_gl_texture_memory <= 16UL << 20;
 
-	/* (Gestalt's native processor, 0x10C the first G4; its clock, in Hz) */
-	Gestalt('cput', &processor);
-	Gestalt('pclk', &clock);
-	megahertz = (unsigned long)clock / 1000000;
 	if (processor < 0x010C)
 		detail = megahertz < 500 || small_card ? 0 : 1;
 	else

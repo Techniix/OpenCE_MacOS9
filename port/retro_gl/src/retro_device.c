@@ -212,7 +212,7 @@ int halo_model_detail_stock(void)
 
 float halo_model_detail_scale(int level)
 {
-	static const float levels[] = { 0.35f, 0.6f, 1.0f }, drawn[] = { 0.6f, 1.0f, 1.0f };
+	static const float levels[] = { 0.25f, 0.6f, 1.0f }, drawn[] = { 0.5f, 1.0f, 1.0f };
 
 	return (level ? levels : drawn)[retro_detail()];
 }

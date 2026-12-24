@@ -51,6 +51,7 @@ enum
 {
 	_mode_none = 0x00,
 	_mode_project2d = 0x01,
+	_mode_cube_map = 0x03,
 	_mode_passthru = 0x04,
 	_mode_clip_plane = 0x05,
 	_mode_dot_st = 0x09,
@@ -929,6 +930,10 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 
 		if (registers & (1UL << (_register_t0 + stage)) && mode != _mode_none && mode != _mode_passthru && mode != _mode_clip_plane && mode != _mode_dot_st && mode != _mode_dot_product)
 			retro_texture_average(retro_device_texture(stage), retro_device_palette(stage), average);
+		/* (at low detail no model mirrors its surroundings: then what a mirror
+		would need of each vertex is not worked out either) */
+		if (mode == _mode_cube_map && state[D3DRS_PSFINALCOMBINERINPUTSABCD] == 0x340f010d && retro_detail() < 1)
+			memset(average, 0, sizeof(average));
 		/* (the same noise twice, of which a plasma takes the difference:
 		twice its average would be the plasma at its brightest, everywhere) */
 		for (index = 0; index < stage; index++)

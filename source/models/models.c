@@ -962,6 +962,27 @@ static void model_data_error(
 	return;
 }
 
+/* port: for the slowest machines (port/linux/game/old_card_detail.c): the most
+detailed level is only the first-person weapon's and the sky's (which come with
+no size), what is around the camera, as a dropship, is drawn at its middle one,
+and the many things of a single level, trees, rocks and crates, not at all
+while they are a few pixels */
+boolean models_simplest_first = FALSE;
+
+enum
+{
+	MODEL_AROUND_CAMERA_PIXELS = 1000,
+	MODEL_LEFT_OUT_PIXELS = 24,
+};
+
+static boolean model_left_out(
+	struct model const *model,
+	real pixels)
+{
+	return models_simplest_first && pixels>0.0f && pixels<(real)MODEL_LEFT_OUT_PIXELS &&
+		model->detail_cutoff_pixels[NUMBER_OF_DETAIL_LEVELS_PER_MODEL-1]<=0.0f;
+}
+
 void render_model(
 	long model_index,
 	real level_of_detail_pixels,
@@ -996,7 +1017,8 @@ void render_model(
 	/* port: the model measured as display.model_detail says
 	(halo_model_detail_scale, port/linux/src/d3d8_gl.c): stock, in the lines
 	of the 480-line screen */
-	if (level_of_detail_pixels*halo_model_detail_scale(FALSE)>=model->detail_cutoff_pixels[0] ||
+	if ((level_of_detail_pixels*halo_model_detail_scale(FALSE)>=model->detail_cutoff_pixels[0] &&
+		!model_left_out(model, level_of_detail_pixels)) ||
 		TEST_FLAG(flags, _render_model_shadow_bit))
 	{
 		real_matrix4x3 relative_node_matrices[MAXIMUM_NODES_PER_MODEL];
@@ -1061,6 +1083,12 @@ void render_model(
 			detail_level_pixels<model->detail_cutoff_pixels[geometry_detail_level_index])
 		{
 			geometry_detail_level_index--;
+		}
+		/* port: (models_simplest_first) */
+		if (models_simplest_first && level_of_detail_pixels>0.0f)
+		{
+			geometry_detail_level_index = MIN(geometry_detail_level_index,
+				level_of_detail_pixels>MODEL_AROUND_CAMERA_PIXELS ? 2 : 3);
 		}
 		if (rasterizer_debug_options.debug_model_lod!=NONE)
 		{
