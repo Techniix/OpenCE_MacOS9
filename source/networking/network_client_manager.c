@@ -366,6 +366,7 @@ symbols in this file:
 /* ---------- headers */
 
 #include "cseries.h"
+#include "../../port/include/halo_byte_order.h"
 #include "bungie_net/common/message_header.h"
 #include "bungie_net/network/transport.h"
 #include "bungie_net/network/transport_address_constants.h"
@@ -2960,7 +2961,7 @@ static boolean network_game_client_idle_joining(
 					network_connection_get_address(client->connection, &host_address, NULL);
 					host = host_address.address.long_words[0];
 					player_link_join_fill((host & 0xFFC00000) == 0x64400000 ?
-						(host >> 24) | ((host >> 8) & 0xFF00) | ((host << 8) & 0xFF0000) | (host << 24) : 0,
+						HALO_NETWORK_LONG(host) : 0,
 						join_game_request.link_pass, join_game_request.link_proof);
 				}
 
