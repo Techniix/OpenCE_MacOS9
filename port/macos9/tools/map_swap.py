@@ -294,12 +294,15 @@ class Swapper:
             rows[indices] = kinds([2, 2, 2, 2, 4, 4] + {4: [4], 2: [2, 1, 1], 1: [1] * 4}[width])
 
     def recording(self, element, pointer, size, what):
-        """recorded_animation_playback.c and _v1.c: a unit control, then
-        events to the one that ends them"""
+        """recorded_animation_playback.c and _v1.c: a unit control, version 4's
+        yaws and pitches (struct animation_playback_controller), then events
+        to the one that ends them"""
         version, _, control_version = self.read("3B", element + 0x20)
         sizes = [1, 1, 2, 2, 2] + [4] * 11
         for extra in ([4], [2], [2])[:min(max(control_version, 1), 4) - 1]:
             sizes += extra
+        if version == 4:
+            sizes += [2] * 6
         end = pointer + size
         if not 1 <= version <= 4 or size < sum(sizes):
             self.problems[f"{what}: version {version}, {size} bytes"] += 1

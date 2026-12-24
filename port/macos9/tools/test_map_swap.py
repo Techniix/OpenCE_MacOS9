@@ -172,6 +172,8 @@ class Maker:
         sizes, values = [1, 1, 2, 2, 2] + [4] * 11, {}
         for extra in ([4], [2], [2])[:control - 1]:
             sizes += extra
+        if version == 4:
+            sizes += [2] * 6
         kinds = [self.random.choice([2, 3, 4, 5, 6, *range(7, 23)] if version == 4 else
                                     [2, 3, 4, 5, 6, *range(9, 23)]) for _ in range(12)] + [1]
         for kind in kinds:

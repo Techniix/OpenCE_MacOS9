@@ -8,7 +8,7 @@
 - [ ] Reports from real Macs: Rage 128, Radeon, GeForce 2 MX and later
 - [ ] Log every pixel shader the game uses (desktop build, with maps) and sort them by what a card can do
 - [x] Big-endian map converter, checked against the game's structures and on made-up maps
-- [ ] Convert the retail maps: nothing unreached, the validator clean on PowerPC
+- [x] Convert the 24 retail maps: the validator is clean on PowerPC
 - [ ] Go through the game's code for byte order: bitfields, scripts' values, network messages, saved games
 - [ ] Mac OS 9 platform base: files, time, memory, threads
 - [ ] Link, and start with drawing and sound off

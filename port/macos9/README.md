@@ -26,7 +26,7 @@ which runs Mac OS 9.2.2 with Apple's own ATI drivers on an emulated Radeon
 | --- | --- |
 | Compiling (`build.py`, `include/`) | All 518 game units (435 in `source/`, 83 in `port/linux/game`) compile with Retro68's gcc for PowerPC. Compiled only: nothing has run. |
 | Linking | Not yet. The game's units call about 650 functions that nothing here defines (below). |
-| Byte order | `tools/map_swap.py` converts maps; right on made-up maps of every tag group, not yet tried on a retail map (below). The game's code has not been gone through for byte order. |
+| Byte order | `tools/map_swap.py` converts maps; all 24 retail maps convert, and the game's tag validator finds nothing to correct in them on a big-endian PowerPC (below). The game's code has not been gone through for byte order. |
 | Memory window | Not started: the maps' tags are linked to a fixed Xbox address, so they relocate at load, as in the Win9x build. |
 | Window, input, sound | Not started: a Mac OS 9 backend for `port/retro_sdl`, or an existing SDL 2 for Classic. |
 | Renderer | `port/retro_gl` compiles; it has not drawn anything here. |
@@ -104,10 +104,13 @@ and checks every number, every byte that should not move, and that converting
 twice gives the original. It also runs the game's own tag validator on the
 original on x86 and on the converted map on a big-endian PowerPC
 (`tools/bench.py`: PowerPC Linux under qemu-user), which must say the same.
-The validator logs 64 corrections and then gives up on such random tags, so
-retail maps, which need none, will be the better test:
+Retail maps are the better test:
 
     python3 port/macos9/tools/bench.py validate --strict big_endian/bloodgulch.map
+
+All 24 of the Xbox game's maps give 0 corrections, as the originals do on x86.
+What the converter reports as not reached in them (1 to 25 KB a map) is what
+the tools that made the maps left between structures to align them.
 
 Still to do in the game's code:
 
