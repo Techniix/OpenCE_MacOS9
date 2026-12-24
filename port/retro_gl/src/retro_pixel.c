@@ -26,6 +26,7 @@ the units cannot; each new shader is logged once with what it reads.
 
 #include "retro_internal.h"
 
+#include <stddef.h>
 #include <string.h>
 
 enum
@@ -641,43 +642,94 @@ static void unit_texture(int unit, int stage, const struct retro_texture *textur
 	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, environment);
 }
 
+/* what the units can do for a shader (stage_kind, shader_scale) is asked a dozen
+runs of the combiners at each draw, and most draws ask what another has: the
+answers, by all that they come from */
+struct judgement
+{
+	unsigned long shader;
+	DWORD constants[19];
+	unsigned char diffuse[4], specular[4];
+	unsigned char fog, used;
+	signed char kinds[D3DTSS_MAXSTAGES];
+	unsigned char parts[D3DTSS_MAXSTAGES];
+	/* the scale of the units given these stages; 0 not yet known */
+	unsigned char scales[16];
+	float textures[4][4];
+};
+
+static struct judgement *judgement_find(const struct retro_vertex *vertex, unsigned long registers)
+{
+	enum { COUNT = 512 };
+	static struct judgement judgements[COUNT];
+	const DWORD *state = D3D__RenderState;
+	struct judgement key, *found;
+	unsigned long hash;
+	int index, stage;
+
+	memset(&key, 0, sizeof(key));
+	key.shader = retro_pixel_hash();
+	for (index = 0; index < 8; index++)
+	{
+		key.constants[index] = state[D3DRS_PSCONSTANT0_0 + index];
+		key.constants[8 + index] = state[D3DRS_PSCONSTANT1_0 + index];
+	}
+	key.constants[16] = state[D3DRS_PSFINALCOMBINERCONSTANT0];
+	key.constants[17] = state[D3DRS_PSFINALCOMBINERCONSTANT1];
+	key.constants[18] = state[D3DRS_FOGCOLOR];
+	memcpy(key.diffuse, vertex->diffuse, 4);
+	memcpy(key.specular, vertex->specular, 4);
+	key.fog = (unsigned char)(unit_clamp(vertex->fog) * 255.0f);
+	key.used = TRUE;
+	hash = key.shader;
+	for (index = 0; index < 19; index++)
+		hash = (hash ^ key.constants[index]) * 16777619UL;
+	hash = (hash ^ (key.diffuse[0] | key.diffuse[1] << 8 | key.diffuse[2] << 16 | (unsigned long)key.diffuse[3] << 24)) *
+		16777619UL;
+	hash = (hash ^ (key.specular[0] | key.specular[1] << 8 | key.specular[2] << 16)) * 16777619UL;
+	hash = (hash ^ key.fog) * 16777619UL;
+	found = &judgements[(hash ^ hash >> 16) % COUNT];
+	if (!memcmp(found, &key, offsetof(struct judgement, kinds)))
+		return found;
+	*found = key;
+	textures_white(found->textures);
+	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
+	{
+		DWORD mode = (state[D3DRS_PSTEXTUREMODES] >> (stage * 5)) & 0x1f;
+		int parts = 0, component;
+
+		found->kinds[stage] = _stage_unused;
+		if (!(registers & (1UL << (_register_t0 + stage))) || mode != _mode_project2d)
+			continue;
+		found->kinds[stage] = (signed char)stage_kind(vertex, stage, &parts);
+		found->parts[stage] = (unsigned char)parts;
+		if (found->kinds[stage] == _stage_add && !retro_gl_capabilities.env_add)
+			found->kinds[stage] = _stage_unused;
+		/* (an added texture is black in the vertices' color, given by a unit
+		or, when none is left, left out) */
+		if (found->kinds[stage] == _stage_add || found->kinds[stage] == _stage_unused)
+		{
+			for (component = 0; component < 4; component++)
+				found->textures[stage][component] = 0.0f;
+		}
+		else if ((parts & _part_alpha_inverse) && retro_gl_capabilities.env_combine)
+			found->textures[stage][3] = 0.0f;
+	}
+	return found;
+}
+
 int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vertex *first_vertex)
 {
 	unsigned long registers = shader_registers();
-	DWORD modes = D3D__RenderState[D3DRS_PSTEXTUREMODES];
-	int kinds[D3DTSS_MAXSTAGES];
-	int parts[D3DTSS_MAXSTAGES] = { 0 };
+	struct judgement *judged;
 	int stage, unit = 0, pass, scaled_unit = -1;
 	unsigned long scaled_stages = 0;
 
 	shader_log(registers);
 	memset(setup, 0, sizeof(*setup));
 	setup->unit_stage[0] = setup->unit_stage[1] = setup->unit_stage[2] = setup->unit_stage[3] = -1;
-	textures_white(vertex_textures);
-	for (stage = 0; stage < D3DTSS_MAXSTAGES; stage++)
-	{
-		DWORD mode = (modes >> (stage * 5)) & 0x1f;
-
-		kinds[stage] = _stage_unused;
-		if (!(registers & (1UL << (_register_t0 + stage))) || mode != _mode_project2d)
-			continue;
-		kinds[stage] = first_vertex ? stage_kind(first_vertex, stage, &parts[stage]) : _stage_modulate;
-		if (!first_vertex)
-			parts[stage] = _part_color | _part_alpha;
-		if (kinds[stage] == _stage_add && !retro_gl_capabilities.env_add)
-			kinds[stage] = _stage_unused;
-		/* (an added texture is black in the vertices' color, given by a unit
-		or, when none is left, left out) */
-		if (kinds[stage] == _stage_add || (first_vertex && kinds[stage] == _stage_unused))
-		{
-			int component;
-
-			for (component = 0; component < 4; component++)
-				vertex_textures[stage][component] = 0.0f;
-		}
-		else if ((parts[stage] & _part_alpha_inverse) && retro_gl_capabilities.env_combine)
-			vertex_textures[stage][3] = 0.0f;
-	}
+	judged = judgement_find(first_vertex, registers);
+	memcpy(vertex_textures, judged->textures, sizeof(vertex_textures));
 	/* (the textures multiplied in first, into the vertices' color, then the
 	added ones: base * t0 + t1 + t2) */
 	for (pass = _stage_modulate; pass <= _stage_add; pass++)
@@ -686,7 +738,7 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 		{
 			struct retro_texture texture;
 
-			if (kinds[stage] != pass)
+			if (judged->kinds[stage] != pass)
 				continue;
 			if (!retro_texture_get(retro_device_texture(stage), retro_device_palette(stage), &texture))
 			{
@@ -704,8 +756,8 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 			setup->texture_scale[unit][1] = texture.coordinate_scale[1];
 			if (pass == _stage_modulate)
 			{
-				unit_multiply(unit, parts[stage], 1);
-				if (parts[stage] & _part_color)
+				unit_multiply(unit, judged->parts[stage], 1);
+				if (judged->parts[stage] & _part_color)
 				{
 					scaled_stages |= 1UL << stage;
 					scaled_unit = unit;
@@ -715,12 +767,12 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 		}
 	}
 	setup->units = unit;
-	if (scaled_unit >= 0 && first_vertex && retro_gl_capabilities.env_combine)
+	if (scaled_unit >= 0 && retro_gl_capabilities.env_combine)
 	{
-		int scale = shader_scale(first_vertex, scaled_stages);
-
-		if (scale > 1)
-			unit_multiply(scaled_unit, parts[setup->unit_stage[scaled_unit]], scale);
+		if (!judged->scales[scaled_stages])
+			judged->scales[scaled_stages] = (unsigned char)shader_scale(first_vertex, scaled_stages);
+		if (judged->scales[scaled_stages] > 1)
+			unit_multiply(scaled_unit, judged->parts[setup->unit_stage[scaled_unit]], judged->scales[scaled_stages]);
 	}
 	/* (the units the draw leaves out, off) */
 	for (stage = unit; stage < retro_gl_capabilities.texture_units; stage++)

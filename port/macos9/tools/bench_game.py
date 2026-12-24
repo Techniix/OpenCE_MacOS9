@@ -103,6 +103,7 @@ def build(target, release, jobs, retro=False):
     semantics(target)
     units = linux_units(release)
     units["port/macos9/tools/state_trace.c"] = units["port/linux/game/network_test.c"]
+    units["port/macos9/tools/sampler.c"] = ["-O2"]
     if target == "ppc":
         units["port/macos9/src/msvc_gcc.c"] = ["-O2"]
         units["port/macos9/src/start.c"] = ["-O2"]
