@@ -662,9 +662,11 @@ struct SDL_Window
 static SDL_Window *the_window;
 static bool in_front = true;
 static struct agl_context_record *the_context;
+static SndChannelPtr the_channel;
 
 static void drawable_set(SDL_Window *window);
 static void opengl_close(void);
+static void sound_close(void);
 
 /* the menu bar's room given to the window, or taken back (a game of the
 time's way: the bar's height nothing, and its strip in the desktop) */
@@ -719,6 +721,9 @@ static void screen_colors(void)
 its window (port/macos9/src/system.c) */
 void macos9_screen_restore(void)
 {
+	/* (a channel left open calls audio_played after the program's memory is
+	gone, and the Mac stops) */
+	sound_close();
 	/* (OpenGL and the window go first: they are of the screen's mode) */
 	opengl_close();
 	if (the_window && the_window->handle)
@@ -1633,19 +1638,38 @@ bool SDL_SetClipboardText(const char *text)
 	return PutScrap((long)strlen(text), 'TEXT', (Ptr)text) == noErr ? true : SDL_SetError("cannot copy");
 }
 
-/* ---------- message boxes (the Appearance Manager's alerts) */
+/* ---------- message boxes */
 
-struct alert_parameters
+/* a dialog of the Dialog Manager's, its list of items made here: the message
+and up to three buttons */
+
+enum
 {
-	Boolean movable;
-	Boolean help;
-	void *filter;
-	ConstStr255Param button_1, button_2, button_3;
-	short default_button, cancel_button;
-	unsigned short position;
+	ALERT_WIDTH = 420,
+	ALERT_BUTTON_WIDTH = 100,
+	ALERT_BUTTON_HEIGHT = 20,
+	ALERT_ITEM_BUTTON = 4,
+	/* (text that is no field, and takes no clicks) */
+	ALERT_ITEM_TEXT = 8 | 128,
 };
-extern pascal OSErr StandardAlert(short type, ConstStr255Param error, ConstStr255Param explanation,
-	const struct alert_parameters *parameters, short *hit);
+
+/* adds an item (its place, its kind, its text) and gives the list's new end */
+static unsigned char *alert_item(unsigned char *end, short left, short top, short right, short bottom, int kind,
+	const unsigned char *text)
+{
+	Rect place;
+
+	SetRect(&place, left, top, right, bottom);
+	memset(end, 0, 4);
+	memcpy(end + 4, &place, 8);
+	end[12] = (unsigned char)kind;
+	end[13] = text[0];
+	memcpy(end + 14, text + 1, text[0]);
+	end += 14 + text[0];
+	if (text[0] & 1)
+		*end++ = 0;
+	return end;
+}
 
 static void pascal_text(Str255 result, const char *text)
 {
@@ -1658,37 +1682,135 @@ static void pascal_text(Str255 result, const char *text)
 
 bool SDL_ShowMessageBox(const SDL_MessageBoxData *data, int *button)
 {
-	struct alert_parameters parameters;
-	Str255 title, message, labels[3];
-	short hit = 1;
-	int index, count = data->numbuttons < 3 ? data->numbuttons : 3;
+	const SDL_DisplayMode *mode = screen_mode_read();
+	int index, order[3], count = data->numbuttons < 3 ? data->numbuttons : 3;
 	bool shown = cursor_shown;
-	OSErr error;
+	Str255 text;
+	size_t length = strlen(data->message);
+	short lines = 1, column = 0, height, hit = 0;
+	unsigned char *end;
+	Handle items;
+	Rect bounds;
+	DialogPtr dialog;
+	GrafPtr port;
 
-	memset(&parameters, 0, sizeof(parameters));
-	pascal_text(title, data->title);
-	pascal_text(message, data->message);
+	if (count < 1)
+		return SDL_SetError("a message without a button");
+	/* the button that Return presses is the first item */
 	for (index = 0; index < count; index++)
-		pascal_text(labels[index], data->buttons[index].text);
-	parameters.button_1 = count > 0 ? labels[0] : NULL;
-	parameters.button_2 = count > 1 ? labels[1] : NULL;
-	parameters.button_3 = count > 2 ? labels[2] : NULL;
-	parameters.default_button = 1;
-	for (index = 0; index < count; index++)
+		order[index] = index;
+	for (index = 1; index < count; index++)
 	{
 		if (data->buttons[index].flags & SDL_MESSAGEBOX_BUTTON_RETURNKEY_DEFAULT)
-			parameters.default_button = (short)(index + 1);
-		else if (data->buttons[index].flags & SDL_MESSAGEBOX_BUTTON_ESCAPEKEY_DEFAULT)
-			parameters.cancel_button = (short)(index + 1);
+		{
+			order[index] = 0;
+			order[0] = index;
+		}
+	}
+	/* (some 60 characters a line of the system's 12 points) */
+	for (index = 0; index < (int)length; index++)
+	{
+		if (data->message[index] == '\n' || ++column > 52)
+		{
+			lines++;
+			column = 0;
+		}
+	}
+	height = (short)(lines * 16 + 72);
+	if (height > mode->h - 60)
+		height = (short)(mode->h - 60);
+	items = NewHandle(2 + 8 * (14 + 256));
+	if (!items)
+		return SDL_SetError("no memory for a message");
+	HLock(items);
+	end = (unsigned char *)*items + 2;
+	for (index = 0; index < count; index++)
+	{
+		short right = (short)(ALERT_WIDTH - 16 - index * (ALERT_BUTTON_WIDTH + 12));
+
+		pascal_text(text, data->buttons[order[index]].text);
+		end = alert_item(end, (short)(right - ALERT_BUTTON_WIDTH), (short)(height - 16 - ALERT_BUTTON_HEIGHT), right,
+			(short)(height - 16), ALERT_ITEM_BUTTON, text);
+	}
+	/* (an item's text has 255 characters at the most: the message in pieces,
+	each to its end of a line) */
+	{
+		const char *from = data->message;
+		short top = 16, texts = 0;
+
+		while (*from && texts < 5)
+		{
+			char piece[256];
+			size_t size = strlen(from);
+			short rows = 1;
+
+			if (size > 255)
+			{
+				const char *cut = from + 255;
+
+				while (cut > from && *cut != '\n')
+					cut--;
+				if (cut == from)
+					for (cut = from + 255; cut > from && *cut != ' '; cut--)
+						;
+				size = cut > from ? (size_t)(cut - from) : 255;
+			}
+			memcpy(piece, from, size);
+			piece[size] = 0;
+			for (index = 0, column = 0; index < (int)size; index++)
+			{
+				if (piece[index] == '\n' || ++column > 52)
+				{
+					rows++;
+					column = 0;
+				}
+			}
+			pascal_text(text, piece);
+			end = alert_item(end, 16, top, ALERT_WIDTH - 16, (short)(top + rows * 16), ALERT_ITEM_TEXT, text);
+			top = (short)(top + rows * 16);
+			from += size;
+			if (*from == '\n' || *from == ' ')
+				from++;
+			texts++;
+		}
+		**(short **)items = (short)(count + texts - 1);
+	}
+	HUnlock(items);
+	SetHandleSize(items, (Size)(end - (unsigned char *)*items));
+	SetRect(&bounds, (short)((mode->w - ALERT_WIDTH) / 2), (short)((mode->h - height) / 3),
+		(short)((mode->w + ALERT_WIDTH) / 2), (short)((mode->h - height) / 3 + height));
+	GetPort(&port);
+	pascal_text(text, data->title);
+	/* (it disposes of the items' list with itself) */
+	dialog = NewDialog(NULL, &bounds, text, true, dBoxProc, (WindowPtr)-1L, false, 0, items);
+	if (!dialog)
+	{
+		DisposeHandle(items);
+		return SDL_SetError("cannot show a message");
 	}
 	cursor_apply(true);
 	InitCursor();
-	error = StandardAlert(0, title, message, &parameters, &hit);
+	/* the ring around the button that Return presses */
+	SetPort((GrafPtr)dialog);
+	DrawDialog(dialog);
+	{
+		Rect ring;
+
+		SetRect(&ring, ALERT_WIDTH - 16 - ALERT_BUTTON_WIDTH - 4, (short)(height - 16 - ALERT_BUTTON_HEIGHT - 4),
+			ALERT_WIDTH - 16 + 4, (short)(height - 16 + 4));
+		PenSize(3, 3);
+		FrameRoundRect(&ring, 16, 16);
+		PenNormal();
+	}
+	SysBeep(1);
+	do
+		ModalDialog(NULL, &hit);
+	while (hit < 1 || hit > count);
+	DisposeDialog(dialog);
+	SetPort(port);
 	cursor_apply(shown && (!the_window || !the_window->relative));
-	if (error != noErr)
-		return SDL_SetError("cannot show an alert (error %d)", error);
 	if (button)
-		*button = hit >= 1 && hit <= count ? data->buttons[hit - 1].buttonID : -1;
+		*button = data->buttons[order[hit - 1]].buttonID;
 	return true;
 }
 
@@ -1904,6 +2026,7 @@ SDL_AudioStream *SDL_OpenAudioDeviceStream(SDL_AudioDeviceID device, const SDL_A
 		return NULL;
 	}
 	stream->channel->userInfo = (long)stream;
+	the_channel = stream->channel;
 	for (index = 0; index < AUDIO_BUFFER_COUNT; index++)
 	{
 		ExtSoundHeader *header = &stream->headers[index];
@@ -1967,6 +2090,13 @@ int SDL_GetAudioStreamData(SDL_AudioStream *stream, void *buffer, int length)
 	return -1;
 }
 
+static void sound_close(void)
+{
+	if (the_channel)
+		SndDisposeChannel(the_channel, true);
+	the_channel = NULL;
+}
+
 void SDL_DestroyAudioStream(SDL_AudioStream *stream)
 {
 	if (!stream)
@@ -1974,7 +2104,8 @@ void SDL_DestroyAudioStream(SDL_AudioStream *stream)
 	stream->stopping = true;
 	if (stream->started)
 		pthread_join(stream->thread, NULL);
-	SndDisposeChannel(stream->channel, true);
+	if (the_channel == stream->channel)
+		sound_close();
 	free(stream->pending);
 	free(stream);
 }

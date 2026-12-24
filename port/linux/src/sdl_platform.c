@@ -178,6 +178,13 @@ static void data_check_maps(void)
 			maps.root, where);
 		break;
 	}
+#ifdef macintosh
+	/* (an alert there has room for 255 characters, and the maps are made
+	ready on another machine) */
+	snprintf(message, sizeof(message),
+		"The maps were not found, or are not ones converted for Mac OS 9.\n\nPut ui.map and the levels, converted "
+		"with map_swap.py, in a folder named maps beside Halo.");
+#endif
 	platform_log("maps folder: %s/maps is not the Xbox maps (ui.map version %ld): quitting", maps.root,
 		maps.ui_version);
 	platform_log("%s", message);

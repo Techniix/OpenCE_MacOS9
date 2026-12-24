@@ -8,9 +8,11 @@ is asked of the memory no program has (temporary memory) first.
 */
 
 #include <stdlib.h>
+#include <unistd.h>
 
 #ifdef macintosh
 #include <MacMemory.h>
+#include <SDL3/SDL.h>
 #endif
 
 #define PAGE_SIZE_BYTES 0x1000UL
@@ -34,7 +36,15 @@ int macos9_window_allocate(unsigned long size)
 	if (!block)
 		block = malloc(size + PAGE_SIZE_BYTES);
 	if (!block)
+	{
+#ifdef macintosh
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo", "There is not enough memory for Halo.\n\nIt takes 96 MB "
+			"for itself and 88 MB beside it: a Mac with 256 MB. Quit the other programs, or turn on virtual memory in "
+			"the Memory control panel, and start it again.", NULL);
+		_exit(1);
+#endif
 		return 0;
+	}
 	halo_port_window_base = ((unsigned long)block + PAGE_SIZE_BYTES - 1) & ~(PAGE_SIZE_BYTES - 1);
 	return 1;
 }

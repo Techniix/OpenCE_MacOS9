@@ -40,6 +40,7 @@ int macos9_log_write(const void *data, unsigned long size)
 {
 	static short file;
 	static char line[512];
+	static unsigned long volume_flushed;
 	const char *bytes = data;
 	long count = (long)size;
 	long index;
@@ -75,6 +76,17 @@ int macos9_log_write(const void *data, unsigned long size)
 		memset(&block, 0, sizeof(block));
 		block.ioParam.ioRefNum = file;
 		PBFlushFileSync(&block);
+		/* (the file's new length is the volume's to write: without it a
+		stopped Mac forgets the last lines, which are the ones wanted. Once a
+		second at the most, as it is slow) */
+		if (TickCount() - volume_flushed > 60)
+		{
+			short volume = 0;
+
+			GetVRefNum(file, &volume);
+			FlushVol(NULL, volume);
+			volume_flushed = TickCount();
+		}
 	}
 	return (int)size;
 }
