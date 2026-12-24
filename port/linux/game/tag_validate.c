@@ -208,6 +208,8 @@ static struct
 	struct tag_validate_file_range file_ranges[MAXIMUM_TAG_VALIDATE_FILE_RANGES];
 	short file_range_count;
 	boolean custom_edition;
+	/* ... made a map of the Xbox's kind already (custom_edition_converted.h) */
+	boolean converted;
 	char map_name[64];
 	long corrections;
 } tag_validate_globals;
@@ -1599,6 +1601,42 @@ boolean tag_validate_tags(
 	return validate_tag_table(&validation, header->instances, header->tag_count);
 }
 
+#ifdef CUSTOM_EDITION_CONVERTED
+/* (an Xbox map's header and buffers, and the tags of anybody's map) */
+boolean tag_validate_converted_tags(
+	void *tag_header,
+	long tag_data_size,
+	unsigned long tag_cache_size,
+	struct tag_validate_file_range const *file_ranges,
+	short file_range_count,
+	char const *map_name)
+{
+	struct tag_validate_header *header = tag_header;
+	struct tag_validation validation;
+
+	validation_begin(&validation, tag_header, tag_data_size, tag_cache_size, TRUE, map_name);
+	tag_validate_globals.converted = TRUE;
+	tag_validate_globals.file_ranges[0] = file_ranges[0];
+	tag_validate_globals.file_range_count = 1;
+	if (!schemas_fit() || tag_cache_size > TAG_VALIDATE_MAXIMUM_TAG_CACHE_SIZE ||
+		tag_data_size < (long)sizeof(*header) || (unsigned long)tag_data_size > tag_cache_size ||
+		header->signature != TAG_HEADER_SIGNATURE ||
+		header->tag_count <= 0 || header->tag_count > UNSIGNED_SHORT_MAX ||
+		!region_contains(&validation, header->instances, header->tag_count * sizeof(struct tag_validate_instance)) ||
+		!claim(header, sizeof(*header)) ||
+		!claim(header->instances, header->tag_count * sizeof(struct tag_validate_instance)) ||
+		!validate_buffers(&validation, header->vertex_buffers, header->vertex_buffer_count,
+			header->index_buffers, header->index_buffer_count))
+	{
+		if (!validation.refused)
+			tag_validate_refuse(&validation, "has a damaged tag header");
+		return FALSE;
+	}
+
+	return validate_tag_table(&validation, header->instances, header->tag_count);
+}
+#endif
+
 boolean tag_validate_custom_edition_tags(
 	void *tag_header,
 	long loaded_size,
@@ -1841,6 +1879,14 @@ boolean tag_validate_custom_edition(
 	(void)validation;
 
 	return tag_validate_globals.custom_edition;
+}
+
+boolean tag_validate_uncompressed(
+	struct tag_validation *validation)
+{
+	(void)validation;
+
+	return tag_validate_globals.custom_edition && !tag_validate_globals.converted;
 }
 
 boolean tag_validate_contains(

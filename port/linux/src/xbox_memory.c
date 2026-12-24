@@ -124,7 +124,7 @@ static void custom_edition_tag_cache_reserve(void)
 	void *wanted = (void *)CUSTOM_EDITION_TAG_CACHE_ADDRESS;
 	void *result;
 
-#ifdef HALO_NO_PAGES
+#if defined(HALO_NO_PAGES) || defined(CUSTOM_EDITION_CONVERTED)
 	/* (and the settings are not read before the page's are in place:
 	port/web/src/web_main.c) */
 	(void)wanted;
@@ -151,6 +151,10 @@ static void custom_edition_tag_cache_reserve(void)
 
 void *halo_custom_edition_tag_cache(void)
 {
+#ifdef CUSTOM_EDITION_CONVERTED
+	/* (its maps load where the game's own do: custom_edition_converted.h) */
+	return config_boolean("game.custom_edition") ? (void *)HALO_PORT_TAG_CACHE_BASE_ADDRESS : NULL;
+#endif
 	return custom_edition_tag_cache;
 }
 

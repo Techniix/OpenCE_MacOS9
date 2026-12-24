@@ -14,6 +14,10 @@ ways that disagree is an error, not a wrong map. Nothing moves.
 export class MapError extends Error {}
 
 const HEADER_SIZE = 0x800, TAG_BASE = 0x803a6000;
+/* a Custom Edition map's, which keeps it when made the Xbox's
+(../custom_edition/convert_ce.c), and that converter's longs in the header */
+const CUSTOM_EDITION_TAG_BASE = 0x40440000;
+const CUSTOM_EDITION_AT = 0x70, CUSTOM_EDITION_SIGNATURE = 0x63654d63, CUSTOM_EDITION_LONGS = 5;
 const TAG_HEADER_SIZE = 0x24, INSTANCE_SIZE = 0x20, BSP_HEADER_SIZE = 0x18, BUFFER_SIZE = 12;
 const HEADER_LONGS = [0x00, 0x04, 0x08, 0x0c, 0x10, 0x14, 0x64, 0x7fc];
 const SBSP = 0x73627370, SCNR = 0x73636e72;
@@ -93,11 +97,12 @@ export function inspect(bytes) {
 	if (bytes.length < HEADER_SIZE)
 		return { kind: "none" };
 	if (text(0, 4) === "head" && text(0x7fc, 4) === "foot")
-		return { kind: "converted", name: text(0x20, 32), length: view.getUint32(8) };
+		return { kind: "converted", name: text(0x20, 32), length: view.getUint32(8),
+			custom: view.getUint32(CUSTOM_EDITION_AT) === CUSTOM_EDITION_SIGNATURE };
 	if (text(0, 4) !== "daeh" || text(0x7fc, 4) !== "toof")
 		return { kind: "none" };
 	const version = view.getUint32(4, true);
-	return { kind: version === 5 ? "xbox" : version === 7 || version === 609 ? "pc" : "other", version,
+	return { kind: version === 5 ? "xbox" : version === 609 ? "custom" : version === 7 ? "pc" : "other", version,
 		name: text(0x20, 32), build: text(0x40, 32), type: view.getUint16(0x60, true),
 		length: view.getUint32(8, true) };
 }
@@ -118,7 +123,7 @@ export class Swapper {
 		if (header.kind === "converted")
 			throw new MapError("this map is converted already");
 		if (header.kind === "pc")
-			throw new MapError("a map of the PC version: only the Xbox disc's can be converted");
+			throw new MapError("a map of the PC version: only the Xbox disc's and Custom Edition's can be converted");
 		if (header.kind !== "xbox")
 			throw new MapError("not an Xbox map");
 		if (bytes.length < header.length)
@@ -130,7 +135,9 @@ export class Swapper {
 		this.templates = new Map();
 		this.visited = new Set();
 		const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-		this.tags = this.region("tags", TAG_BASE, view.getUint32(0x10, true), view.getUint32(0x14, true));
+		this.custom = view.getUint32(CUSTOM_EDITION_AT, true) === CUSTOM_EDITION_SIGNATURE;
+		this.base = this.custom ? CUSTOM_EDITION_TAG_BASE : TAG_BASE;
+		this.tags = this.region("tags", this.base, view.getUint32(0x10, true), view.getUint32(0x14, true));
 		this.regions = [this.tags];
 		this.all = [this.tags];
 		this.walk();
@@ -507,9 +514,9 @@ export class Swapper {
 	}
 
 	walk() {
-		this.header(TAG_BASE, TAG_HEADER_SIZE, "the tags' header");
-		const instances = this.long(TAG_BASE), scenarioIndex = this.long(TAG_BASE + 4), count = this.long(TAG_BASE + 12);
-		if (this.long(TAG_BASE + 0x20) !== 0x74616773)
+		this.header(this.base, TAG_HEADER_SIZE, "the tags' header");
+		const instances = this.long(this.base), scenarioIndex = this.long(this.base + 4), count = this.long(this.base + 12);
+		if (this.long(this.base + 0x20) !== 0x74616773)
 			throw new MapError("the tags have no header");
 		this.numbers(instances, [4], INSTANCE_SIZE / 4 * count, "the tags' table");
 		this.tagCount = count;
@@ -519,9 +526,9 @@ export class Swapper {
 			const structure = this.layouts.groups[group];
 			if (name)
 				this.text(name, "a tag's name");
-			if (!structure)
+			if (!structure && (address || !this.custom))
 				this.problem(`a tag of an unknown group, ${tag(group)}`);
-			else if (address && group !== SBSP)
+			else if (structure && address && group !== SBSP)
 				this.structures(address, structure, 1);
 		}
 		const scenario = instances + (scenarioIndex & 0xffff) * INSTANCE_SIZE;
@@ -539,7 +546,7 @@ export class Swapper {
 			this.regions = [this.tags, region];
 			for (const key of this.visited) {
 				const start = Number(key.slice(0, key.indexOf("/")));
-				if (start < TAG_BASE || start >= TAG_BASE + this.tags.data.length)
+				if (start < this.base || start >= this.base + this.tags.data.length)
 					this.visited.delete(key);
 			}
 			this.all.push(region);
@@ -586,6 +593,8 @@ export class Swapper {
 		}
 		for (const at of HEADER_LONGS)
 			out.subarray(at, at + 4).reverse();
+		for (let index = 0; this.custom && index < CUSTOM_EDITION_LONGS; index++)
+			out.subarray(CUSTOM_EDITION_AT + index * 4, CUSTOM_EDITION_AT + index * 4 + 4).reverse();
 		/* (the scenario's type, a short) */
 		out.subarray(0x60, 0x62).reverse();
 		return out;

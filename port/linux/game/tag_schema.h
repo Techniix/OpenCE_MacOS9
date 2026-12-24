@@ -312,7 +312,17 @@ boolean tag_validate_custom_edition_tags(
 	struct tag_validate_file_range const *file_ranges,
 	short file_range_count,
 	char const *map_name);
-	
+
+/* the tags of a Custom Edition map made one of the Xbox's kind
+(custom_edition_converted.h): with buffers, and vertices compressed */
+boolean tag_validate_converted_tags(
+	void *tag_header,
+	long tag_data_size,
+	unsigned long tag_cache_size,
+	struct tag_validate_file_range const *file_ranges,
+	short file_range_count,
+	char const *map_name);
+
 /* A protected map's tags have their groups scrambled in the tag table
 (extractors show them as INVALID), while the references to them keep the
 real ones, which is all Halo PC read. Gives each tag of no known group the
@@ -387,6 +397,9 @@ void *tag_validate_root(
 	struct tag_validation *validation);
 /* whether the tags being checked are a Custom Edition map's */
 boolean tag_validate_custom_edition(
+	struct tag_validation *validation);
+/* ... whose vertices are Custom Edition's, not compressed yet */
+boolean tag_validate_uncompressed(
 	struct tag_validation *validation);
 /* whether size bytes at address are in the tags (or the bsp) being checked */
 boolean tag_validate_contains(

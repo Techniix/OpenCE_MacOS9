@@ -42,6 +42,42 @@ build's tables).
 
 #include <string.h>
 
+#ifdef CUSTOM_EDITION_CONVERTED
+/* (a converted map's tags are this build's already, and checked:
+custom_edition_converted.c. What cache_file_formats.c reads byte by byte is
+read as it is) */
+#define custom_edition_cache_tag_next(tag_cache, loaded_bytes, group, size, tag_index) \
+	converted_scenario_get(tag_cache, tag_index)
+#define custom_edition_cache_data_get(tag_cache, loaded_bytes, data, size) converted_data_get(data, size)
+#define custom_edition_cache_tag_name(tag_cache, loaded_bytes, tag_index) "the scenario"
+
+/* the tags' header and table, as far as they are wanted (cache_files.c) */
+struct converted_tag_instance { long group_tag; long parents[2]; long tag_index; char *name; void *address; long unused[2]; };
+struct converted_tag_header { struct converted_tag_instance *instances; long scenario_index; };
+
+static struct scenario *converted_scenario_get(
+	byte *tag_cache,
+	int32_t *tag_index)
+{
+	struct converted_tag_header const *header = (struct converted_tag_header const *)tag_cache;
+
+	if (*tag_index != NONE)
+		return NULL;
+	*tag_index = (int32_t)DATUM_INDEX_TO_ABSOLUTE_INDEX(header->scenario_index);
+
+	return header->instances[*tag_index].address;
+}
+
+static void *converted_data_get(
+	struct tag_data const *data,
+	uint32_t *size)
+{
+	*size = (uint32_t)data->size;
+
+	return data->size > 0 ? data->address : NULL;
+}
+#endif
+
 /* ---------- constants */
 
 /* a syntax node's flags, as hs_runtime.c names them */

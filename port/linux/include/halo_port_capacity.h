@@ -59,7 +59,16 @@ fill 3,165,260 of its 0x305000 bytes); the GPU part holds only the decal
 vertices, as on the Xbox. A change to a pool's size changes the game state's
 layout: saved games of builds before it no longer load. */
 
+/* (the PowerPC builds' tag cache is the larger one of Custom Edition's maps,
+which load where the game's own do: port/linux/game/custom_edition_converted.h) */
+#ifdef HALO_BIG_ENDIAN
+#define CUSTOM_EDITION_CONVERTED 1
+#define HALO_PORT_TAG_CACHE_SIZE 0x1700000
+#define HALO_PORT_GAME_STATE_BASE_ADDRESS (HALO_PORT_WINDOW_BASE + 0x01AB0000UL)
+#else
+#define HALO_PORT_TAG_CACHE_SIZE 0x1600000
 #define HALO_PORT_GAME_STATE_BASE_ADDRESS (HALO_PORT_WINDOW_BASE + 0x01A00000UL) /* (0x80061000) */
+#endif
 #define HALO_PORT_GAME_STATE_CPU_SIZE 0x13C0000 /* (0x305000) */
 #define HALO_PORT_GAME_STATE_GPU_SIZE 0x40000 /* (0x40000) */
 #define HALO_PORT_GAME_STATE_SIZE (HALO_PORT_GAME_STATE_CPU_SIZE+HALO_PORT_GAME_STATE_GPU_SIZE)

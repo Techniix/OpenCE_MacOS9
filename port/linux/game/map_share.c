@@ -1458,6 +1458,14 @@ boolean map_share_download_begin(
 	char const *name;
 	byte wanted;
 
+#ifdef CUSTOM_EDITION_CONVERTED
+	/* (what a host sends would have to be converted first, and what these
+	builds have is not the map others play: custom_edition_converted.h) */
+	(void)version;
+	(void)message;
+	return FALSE;
+#endif
+
 	if (!level_name || !custom_edition_level_name(level_name) || csstrlen(level_name) >= LEVEL_NAME_BYTES ||
 		!config_boolean("network.map_download") || map_share_host() || !global_network_game_client_get() ||
 		!halo_custom_edition_tag_cache())
@@ -3505,6 +3513,9 @@ void map_share_update(
 	by its key hash) */
 	p2p_set_answering_players(!map_share_host() && address_internet(host_address) && map_share_sending());
 	/* (none in a build that cannot run Custom Edition maps: the web's) */
+#ifdef CUSTOM_EDITION_CONVERTED
+	game = NULL;
+#endif
 	if (!game || !halo_custom_edition_tag_cache())
 	{
 		/* (one done or failed is forgotten too: the next game's players are

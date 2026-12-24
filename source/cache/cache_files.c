@@ -288,17 +288,26 @@ the Windows 9x build) reads a map's tags and bsps where its tag cache is, not
 where they are linked to (0x803A6000), and moves their pointers by the
 difference before anything reads them (port/linux/game/tag_relocate.c).
 FALSE if they could not all be walked: the validator then refuses them. */
-#if HALO_PORT_WINDOW_RELOCATED
-static unsigned long cache_file_relocation_marks[0x01600000 / 32];
+#ifdef CUSTOM_EDITION_CONVERTED
+/* (a converted Custom Edition map's is another: custom_edition_converted.h) */
+static unsigned long cache_file_link_address = HALO_PORT_TAG_CACHE_LINK_ADDRESS;
+#define CACHE_FILE_RELOCATED 1
+#else
+#define cache_file_link_address HALO_PORT_TAG_CACHE_LINK_ADDRESS
+#define CACHE_FILE_RELOCATED HALO_PORT_WINDOW_RELOCATED
+#endif
+
+#if CACHE_FILE_RELOCATED
+static unsigned long cache_file_relocation_marks[TAG_CACHE_SIZE / 32];
 
 static void cache_file_relocation_begin(
 	struct tag_relocation *relocation)
 {
 	csmemset(relocation, 0, sizeof(*relocation));
 	relocation->cache = physical_memory_get_tag_cache_base_address();
-	relocation->link_address = HALO_PORT_TAG_CACHE_LINK_ADDRESS;
-	relocation->size = 0x01600000;
-	relocation->delta = HALO_PORT_TAG_CACHE_BASE_ADDRESS - HALO_PORT_TAG_CACHE_LINK_ADDRESS;
+	relocation->link_address = cache_file_link_address;
+	relocation->size = TAG_CACHE_SIZE;
+	relocation->delta = HALO_PORT_TAG_CACHE_BASE_ADDRESS - cache_file_link_address;
 	relocation->marks = cache_file_relocation_marks;
 
 	return;
@@ -308,7 +317,7 @@ static void cache_file_relocation_begin(
 static boolean cache_file_relocate_tags(
 	long tag_data_size)
 {
-#if HALO_PORT_WINDOW_RELOCATED
+#if CACHE_FILE_RELOCATED
 	struct tag_relocation relocation;
 
 	cache_file_relocation_begin(&relocation);
@@ -322,12 +331,24 @@ static boolean cache_file_relocate_tags(
 #endif
 }
 
+#ifdef CUSTOM_EDITION_CONVERTED
+/* (for custom_edition_converted.c: its map's tags, linked elsewhere) */
+boolean cache_file_relocate_linked_tags(
+	unsigned long link_address,
+	long tag_data_size)
+{
+	cache_file_link_address = link_address;
+
+	return cache_file_relocate_tags(tag_data_size);
+}
+#endif
+
 static boolean cache_file_relocate_structure_bsp(
 	void *base_address,
 	long size,
 	long tag_data_size)
 {
-#if HALO_PORT_WINDOW_RELOCATED
+#if CACHE_FILE_RELOCATED
 	struct tag_relocation relocation;
 	unsigned long bsp_marks_offset = (unsigned long)tag_data_size / 8;
 
@@ -1330,7 +1351,7 @@ long scenario_tags_load(
 		tag_cache_base_address = physical_memory_get_tag_cache_base_address();
 		if (cache_file_header_verify(&cache_file_globals.header, scenario_name, TRUE))
 		{
-			csmemset(tag_cache_base_address, 0xCD, 0x01600000);
+			csmemset(tag_cache_base_address, 0xCD, TAG_CACHE_SIZE);
 			cache_file_read(
 				NONE,
 				cache_file_globals.header.tag_data_offset,
@@ -1355,6 +1376,9 @@ long scenario_tags_load(
 			}
 			/* port: moved to where this build's tag cache is, if that is not
 			where the map is linked to */
+#ifdef CUSTOM_EDITION_CONVERTED
+			cache_file_link_address = HALO_PORT_TAG_CACHE_LINK_ADDRESS;
+#endif
 			if (!cache_file_relocate_tags(cache_file_globals.header.tag_data_size))
 				error(_error_silent, "the cache file '%s': its tags could not all be relocated", scenario_name);
 			if (!cache_file_tag_header_verify(
@@ -1494,7 +1518,7 @@ boolean scenario_structure_bsp_load(
 		csmemset(
 			tag_cache_base_address + cache_file_globals.header.tag_data_size,
 			0xCD,
-			0x01600000 - cache_file_globals.header.tag_data_size);
+			TAG_CACHE_SIZE - cache_file_globals.header.tag_data_size);
 	}
 	{
 		boolean read_complete;
@@ -1517,7 +1541,10 @@ boolean scenario_structure_bsp_load(
 
 		/* port: a Xbox map's bsp moved, as its tags were, to where this
 		build's tag cache is (a Custom Edition map's is where its tags are) */
-		if (read_complete == TRUE && !custom_edition_cache_tags_loaded() &&
+		if (read_complete == TRUE &&
+#ifndef CUSTOM_EDITION_CONVERTED
+			!custom_edition_cache_tags_loaded() &&
+#endif
 			!cache_file_relocate_structure_bsp(reference->base_address, reference->file_size,
 				cache_file_globals.header.tag_data_size))
 		{
@@ -1571,8 +1598,10 @@ boolean scenario_structure_bsp_load(
 	/* port: a Halo Custom Edition bsp has no Xbox vertex buffers: its
 	materials' vertices, as checked, are compressed and given buffers
 	(port/linux/game/custom_edition_geometry.c) */
+#ifndef CUSTOM_EDITION_CONVERTED
 	if (custom_edition_cache_tags_loaded() && !custom_edition_structure_bsp_load(structure_bsp_header->base_address))
 		return FALSE;
+#endif
 
 	cache_file_globals.structure_bsp_header = structure_bsp_header;
 	match_assert(
@@ -1625,8 +1654,10 @@ void scenario_structure_bsp_unload(
 	structure_bsp_header_deregister_vertex_buffers(cache_file_globals.structure_bsp_header);
 	/* port: the buffers a Halo Custom Edition bsp was given
 	(port/linux/game/custom_edition_geometry.c) */
+#ifndef CUSTOM_EDITION_CONVERTED
 	if (custom_edition_cache_tags_loaded())
 		custom_edition_structure_bsp_unload();
+#endif
 	tag_instance = cache_get_tag_instance(reference->structure_bsp.index);
 	match_assert(
 		"c:\\halo\\SOURCE\\cache\\cache_files.c",

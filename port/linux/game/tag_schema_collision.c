@@ -1290,7 +1290,7 @@ static void structure_vertex_buffer_check(
 		return;
 	/* (a Custom Edition map's bsp has none: its materials are given theirs as
 	their vertices are compressed, custom_edition_geometry.c) */
-	if (tag_validate_custom_edition(validation))
+	if (tag_validate_uncompressed(validation))
 	{
 		vertices->hardware_format = NULL;
 		return;
@@ -1329,7 +1329,7 @@ static void structure_material_check(
 		lightmap_index;
 	/* (a Custom Edition map's vertices are uncompressed, and compressed as
 	the bsp loads: custom_edition_geometry.c) */
-	boolean uncompressed = tag_validate_custom_edition(validation);
+	boolean uncompressed = tag_validate_uncompressed(validation);
 	long vertex_data_size = uncompressed ? material->uncompressed_vertex_data.size : material->compressed_vertex_data.size;
 	long vertex_size = uncompressed ? UNCOMPRESSED_ENVIRONMENT_VERTEX_SIZE : COMPRESSED_ENVIRONMENT_VERTEX_SIZE;
 	long lightmap_vertex_size = uncompressed ?

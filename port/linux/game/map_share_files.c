@@ -558,6 +558,20 @@ boolean map_share_map_hash(
 	unsigned long modified;
 	short index;
 
+#ifdef CUSTOM_EDITION_CONVERTED
+	/* (a converted map keeps the version of the map it is of, which its
+	players on other computers have) */
+	{
+		boolean custom_edition_map_file_version(char const *path, unsigned long *version);
+		unsigned long version;
+
+		if (!custom_edition_map_file_version(path, &version))
+			return FALSE;
+		csmemset(hash, 0, MAP_SHARE_HASH_BYTES);
+		csmemcpy(hash, &version, sizeof(version));
+		return TRUE;
+	}
+#endif
 	if (!file_stamp(path, &size, &modified) || size > MAXIMUM_FILE_BYTES)
 		return FALSE;
 	known = known_hash_find(path, size, modified);
