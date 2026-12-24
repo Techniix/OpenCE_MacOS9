@@ -23,8 +23,14 @@ missing from the reconstruction.
 
 /* ---------- pooled COMMON globals */
 
+#ifdef macintosh
+/* (as data: port/macos9/build.py) */
+#define HALO_COMMON(name, size) \
+	__attribute__((weak, aligned(16))) unsigned char name[size] = { 0 }
+#else
 #define HALO_COMMON(name, size) \
 	__attribute__((weak, aligned(16))) unsigned char name[size]
+#endif
 
 HALO_COMMON(ai_globals, 12); /* struct ai_globals_data *ai_globals */
 HALO_COMMON(antenna_data, 12); /* struct data_array *antenna_data */

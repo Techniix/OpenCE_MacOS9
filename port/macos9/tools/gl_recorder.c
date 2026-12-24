@@ -18,7 +18,9 @@ the file is made from retro_gl.h's list of functions.)
 #include <fcntl.h>
 #include <unistd.h>
 
+#ifndef GL_RECORDER_ALONE
 #include <SDL3/SDL.h>
+#endif
 
 #include "retro_gl.h"
 
@@ -345,6 +347,40 @@ static const RGLubyte *glGetString_(RGLenum name)
 		"GL_EXT_texture_env_add GL_ARB_texture_env_add GL_SGIS_texture_edge_clamp GL_EXT_stencil_wrap");
 }
 
+/* ---------- frames */
+
+static void frame_begin(void)
+{
+	const char *frames = getenv("HALO_GL_RECORD_FRAMES");
+	long first = 1, last = 0;
+
+	if (frames)
+		sscanf(frames, "%ld %ld", &first, &last);
+	wanted = file >= 0 && frame >= first && frame <= last;
+	if (wanted)
+	{
+		put(_frame);
+		put((unsigned long)frame);
+	}
+}
+
+static void frame_end(void)
+{
+	flush();
+	frame++;
+	frame_begin();
+}
+
+static void record_begin(void)
+{
+	const char *name = getenv("HALO_GL_RECORD");
+
+	if (name)
+		file = creat(name, 0644);
+	frame_begin();
+}
+
+#ifndef GL_RECORDER_ALONE
 /* ---------- in SDL's place (the linker's --wrap) */
 
 SDL_FunctionPointer __wrap_SDL_GL_GetProcAddress(const char *name)
@@ -364,29 +400,10 @@ SDL_Window *__wrap_SDL_CreateWindow(const char *title, int width, int height, SD
 	return __real_SDL_CreateWindow(title, width, height, flags & ~(SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN));
 }
 
-static void frame_begin(void)
-{
-	const char *frames = getenv("HALO_GL_RECORD_FRAMES");
-	long first = 1, last = 0;
-
-	if (frames)
-		sscanf(frames, "%ld %ld", &first, &last);
-	wanted = file >= 0 && frame >= first && frame <= last;
-	if (wanted)
-	{
-		put(_frame);
-		put((unsigned long)frame);
-	}
-}
-
 SDL_GLContext __wrap_SDL_GL_CreateContext(SDL_Window *window)
 {
-	const char *name = getenv("HALO_GL_RECORD");
-
 	(void)window;
-	if (name)
-		file = creat(name, 0644);
-	frame_begin();
+	record_begin();
 	return (SDL_GLContext)&file;
 }
 
@@ -406,8 +423,7 @@ bool __wrap_SDL_GL_SetSwapInterval(int interval)
 bool __wrap_SDL_GL_SwapWindow(SDL_Window *window)
 {
 	(void)window;
-	flush();
-	frame++;
-	frame_begin();
+	frame_end();
 	return true;
 }
+#endif

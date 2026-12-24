@@ -115,6 +115,9 @@ def jobs():
     for source in Path("port/retro_gl/src").glob("*.c"):
         units[str(source)] = [*platform, "-Iport/retro_gl/include"]
     units["source/shell/shell_xbox.c"].append("-Dmain=halo_main")
+    # (as data: the linker gives some weak zeroed globals no room of their own,
+    # and global_window_parameters lay over global_tag_instances)
+    units["port/linux/src/halo_linker_common.c"].append("-fno-zero-initialized-in-bss")
     host = [*MAC_FLAGS, "-O2", "-std=gnu11", "-Iport/macos9/include/posix", "-Iport/retro_sdl/include", "-Iport/linux/src"]
     for pattern in MAC_SOURCES:
         for source in Path(".").glob(pattern):
