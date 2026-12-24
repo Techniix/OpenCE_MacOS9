@@ -175,6 +175,90 @@ void *_sbrk_r(struct _reent *reent, ptrdiff_t increment)
 	return NewPtrClear(increment);
 }
 
+/* A file made longer all at once (the game's caches of maps: 750 MB, of which
+a level fills some) is only remembered to be: the File Manager would give it
+all that room on the disk, where Unix's files have holes. It grows as it is
+written, and what is not there yet reads as zeros. The same goes for a place
+past its end. */
+enum
+{
+	OPEN_FILE_COUNT = 64,
+	/* (what is less than this is made) */
+	PROMISE_LEAST = 0x100000,
+};
+
+static struct open_file
+{
+	short file;
+	/* the size it is said to have, if more than it has */
+	long promised;
+	/* the place in it, if past its end; or -1 */
+	long beyond;
+} open_files[OPEN_FILE_COUNT];
+
+static struct open_file *open_file(short file)
+{
+	static struct open_file none;
+	int index;
+
+	for (index = 0; index < OPEN_FILE_COUNT; index++)
+		if (open_files[index].file == file)
+			return &open_files[index];
+	none.promised = 0;
+	none.beyond = -1;
+	return &none;
+}
+
+static OSErr file_size(short file, long *size)
+{
+	OSErr error = GetEOF(file, size);
+
+	if (error == noErr && open_file(file)->promised > *size)
+		*size = open_file(file)->promised;
+	return error;
+}
+
+static OSErr file_place(short file, long *position)
+{
+	struct open_file *open = open_file(file);
+
+	if (open->beyond < 0)
+		return GetFPos(file, position);
+	*position = open->beyond;
+	return noErr;
+}
+
+static OSErr set_position(short file, long position)
+{
+	struct open_file *open = open_file(file);
+	OSErr error = SetFPos(file, fsFromStart, position);
+
+	open->beyond = -1;
+	if (error == eofErr)
+	{
+		open->beyond = position;
+		error = noErr;
+	}
+	return error;
+}
+
+static OSErr set_size(short file, long size)
+{
+	struct open_file *open = open_file(file);
+	long now;
+	OSErr error = GetEOF(file, &now);
+
+	if (error != noErr)
+		return error;
+	open->promised = 0;
+	if (open->file == file && size - now >= PROMISE_LEAST)
+	{
+		open->promised = size;
+		return noErr;
+	}
+	return SetEOF(file, size);
+}
+
 int _open_r(struct _reent *reent, const char *path, int flags, int mode)
 {
 	Str255 name;
@@ -211,6 +295,17 @@ int _open_r(struct _reent *reent, const char *path, int flags, int mode)
 		reent->_errno = error_to_errno(error);
 		return -1;
 	}
+	{
+		/* (file numbers are never 0) */
+		struct open_file *open = open_file(0);
+
+		if (open->file == 0 && open >= open_files && open < open_files + OPEN_FILE_COUNT)
+		{
+			open->file = file;
+			open->promised = 0;
+			open->beyond = -1;
+		}
+	}
 	return file + FIRST_DESCRIPTOR;
 }
 
@@ -220,6 +315,7 @@ int _close_r(struct _reent *reent, int descriptor)
 
 	if (descriptor < FIRST_DESCRIPTOR)
 		return 0;
+	open_file((short)(descriptor - FIRST_DESCRIPTOR))->file = 0;
 	error = FSClose((short)(descriptor - FIRST_DESCRIPTOR));
 	if (error == noErr)
 		return 0;
@@ -229,13 +325,31 @@ int _close_r(struct _reent *reent, int descriptor)
 
 ssize_t _read_r(struct _reent *reent, int descriptor, void *buffer, size_t size)
 {
-	long count = (long)size;
-	OSErr error;
+	short file = (short)(descriptor - FIRST_DESCRIPTOR);
+	struct open_file *open;
+	long count = (long)size, position;
+	OSErr error = noErr;
 
 	if (descriptor < FIRST_DESCRIPTOR)
 		return 0;
-	error = FSRead((short)(descriptor - FIRST_DESCRIPTOR), &count, buffer);
-	if (error == noErr || error == eofErr)
+	open = open_file(file);
+	if (open->beyond >= 0)
+		count = 0;
+	else
+		error = FSRead(file, &count, buffer);
+	if (error == eofErr || open->beyond >= 0)
+	{
+		if (count < (long)size && open->promised && file_place(file, &position) == noErr && position < open->promised)
+		{
+			long rest = open->promised - position < (long)size - count ? open->promised - position : (long)size - count;
+
+			memset((char *)buffer + count, 0, (size_t)rest);
+			count += rest;
+			open->beyond = position + rest;
+		}
+		error = noErr;
+	}
+	if (error == noErr)
 		return count;
 	reent->_errno = error_to_errno(error);
 	return -1;
@@ -243,30 +357,27 @@ ssize_t _read_r(struct _reent *reent, int descriptor, void *buffer, size_t size)
 
 ssize_t _write_r(struct _reent *reent, int descriptor, const void *buffer, size_t size)
 {
+	short file = (short)(descriptor - FIRST_DESCRIPTOR);
+	struct open_file *open;
 	long count = (long)size;
-	OSErr error;
+	OSErr error = noErr;
 
 	if (descriptor < FIRST_DESCRIPTOR)
 		return macos9_log_write(buffer, size);
-	error = FSWrite((short)(descriptor - FIRST_DESCRIPTOR), &count, buffer);
+	open = open_file(file);
+	if (open->beyond >= 0)
+	{
+		error = SetEOF(file, open->beyond);
+		if (error == noErr)
+			error = SetFPos(file, fsFromStart, open->beyond);
+		open->beyond = -1;
+	}
+	if (error == noErr)
+		error = FSWrite(file, &count, buffer);
 	if (error == noErr)
 		return count;
 	reent->_errno = error_to_errno(error);
 	return -1;
-}
-
-/* (past the end a file grows, as Unix's: the File Manager stops there) */
-static OSErr set_position(short file, long position)
-{
-	OSErr error = SetFPos(file, fsFromStart, position);
-
-	if (error == eofErr)
-	{
-		error = SetEOF(file, position);
-		if (error == noErr)
-			error = SetFPos(file, fsFromStart, position);
-	}
-	return error;
 }
 
 off_t _lseek_r(struct _reent *reent, int descriptor, off_t offset, int whence)
@@ -281,9 +392,9 @@ off_t _lseek_r(struct _reent *reent, int descriptor, off_t offset, int whence)
 		return -1;
 	}
 	if (whence == SEEK_CUR)
-		error = GetFPos(file, &position);
+		error = file_place(file, &position);
 	else if (whence == SEEK_END)
-		error = GetEOF(file, &position);
+		error = file_size(file, &position);
 	position += offset;
 	if (error == noErr && position < 0)
 	{
@@ -314,7 +425,7 @@ int _fstat_r(struct _reent *reent, int descriptor, struct stat *information)
 		information->st_mode = S_IFCHR;
 		return 0;
 	}
-	if (GetEOF((short)(descriptor - FIRST_DESCRIPTOR), &size) != noErr)
+	if (file_size((short)(descriptor - FIRST_DESCRIPTOR), &size) != noErr)
 	{
 		reent->_errno = EBADF;
 		return -1;
@@ -477,7 +588,7 @@ int posix_stat(const char *path, struct posix_file_information *information)
 int posix_fstat(int descriptor, struct posix_file_information *information)
 {
 	long size;
-	OSErr error = GetEOF((short)(descriptor - FIRST_DESCRIPTOR), &size);
+	OSErr error = file_size((short)(descriptor - FIRST_DESCRIPTOR), &size);
 
 	if (error != noErr)
 		return fail(error);
@@ -533,7 +644,7 @@ int posix_seek(int descriptor, posix_long offset_low, posix_long offset_high, in
 
 int posix_truncate(int descriptor, posix_ulong size_low, posix_ulong size_high)
 {
-	OSErr error = size_high ? dskFulErr : SetEOF((short)(descriptor - FIRST_DESCRIPTOR), (long)size_low);
+	OSErr error = size_high ? dskFulErr : set_size((short)(descriptor - FIRST_DESCRIPTOR), (long)size_low);
 
 	return error == noErr ? 0 : fail(error);
 }

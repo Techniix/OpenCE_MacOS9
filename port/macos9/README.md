@@ -3,7 +3,11 @@
 A build of OpenCE for Mac OS 9 on PowerPC (G3 and G4). It starts from
 [OpenCE_Win9x](https://github.com/Techniix/OpenCE_Win9x), whose OpenGL 1.1
 renderer (`port/retro_gl`), SDL layer (`port/retro_sdl`) and tag relocation
-were written to be shared with it. It does not link or run yet.
+were written to be shared with it.
+
+It builds into an application that starts, draws its menus, takes the
+keyboard, plays its sound and loads a campaign level in the test Toolbox
+(below). **It has not been run on Mac OS 9 yet**, in EncoreOS or on a Mac.
 
 ## Target and testing
 
@@ -24,14 +28,31 @@ which runs Mac OS 9.2.2 with Apple's own ATI drivers on an emulated Radeon
 
 | Part | State |
 | --- | --- |
-| Compiling (`build.py`, `include/`) | All 518 game units (435 in `source/`, 83 in `port/linux/game`) compile with Retro68's gcc for PowerPC. Compiled only: nothing has run. |
-| Linking | Not yet. The game's units call about 650 functions that nothing here defines (below). |
-| Byte order | `tools/map_swap.py` converts maps; all 24 retail maps convert, and the game's tag validator finds nothing to correct in them on a big-endian PowerPC (below). The game's code has not been gone through for byte order. |
-| Memory window | Not started: the maps' tags are linked to a fixed Xbox address, so they relocate at load, as in the Win9x build. |
-| Window, input, sound | Not started: a Mac OS 9 backend for `port/retro_sdl`, or an existing SDL 2 for Classic. |
-| Renderer | `port/retro_gl` compiles; it has not drawn anything here. |
+| Building (`build.py`) | All 754 units compile and link with Retro68 into `Halo.bin` (MacBinary) and `Halo.dsk`: 12 MB of code, 34 MB of data. |
+| Byte order | The 24 retail maps convert, and the game's tag validator finds nothing to correct in them on a big-endian PowerPC. The game plays the same on x86 and PowerPC, tick by tick, on every campaign level but one (`a30`: one bullet's direction, in its last digit). |
+| Files, memory, threads, clocks (`src/`) | Work in the test Toolbox. |
+| Window, keyboard, mouse, OpenGL, sound (`port/retro_sdl/src/macos9.c`) | Drawing, the keyboard and sound work in the test Toolbox; the mouse, full screen and switching to other programs are untried. No gamepads. |
+| Renderer (`port/retro_gl`) | The main menu comes out the same from the x86 and PowerPC builds. Untried on a card. It transforms vertices on the processor, 70,000 of them a frame outdoors: its speed is the next work. |
+| Network | A machine alone, for games on one machine. Messages and saved games are in PowerPC's byte order, so not yet for play with other builds. Open Transport is not started. |
+| Movies (Bink) | Skipped. |
 | OpenGL probe (`probe/`) | Builds into a Mac application. Not run yet. |
-| Network | Not started: Open Transport behind the platform layer's sockets. |
+
+## Running it
+
+On a disk that can be written, with 500 MB free, a folder with:
+
+    Halo                the application, from Halo.dsk
+    maps/               converted maps (below): ui.map, and the levels wanted
+
+The machine needs Mac OS 8.6 or later, OpenGL 1.2 and an accelerated card,
+and 256 MB of memory: the application takes 64 to 96 MB, and 88 MB more of
+what no program has. It writes `config.toml` (its settings), `Saved Games`
+and `Halo Log.txt` beside itself; the log is what to send with a report. A
+file named `init.txt` beside it with a line such as
+
+    map_name levels\test\bloodgulch\bloodgulch
+
+starts that level without the menus.
 
 ## Building
 
@@ -55,19 +76,34 @@ extensions and texture units, and small drawings read back to see that each
 texture combiner draws what it should. Copy it to a disk that can be written
 before running it.
 
-## What is left to link
+## Testing without a Mac
 
-The undefined functions, by what will provide them:
+Three ways, all under Linux with qemu-user. None is Mac OS 9.
 
-- Direct3D 8 (about 105): `port/retro_gl`.
-- The platform layer's 23 units that do not compile yet want POSIX: threads
-  and mutexes (11 of them), sockets, folders and `mmap`.
-- DirectSound (about 40), files, threads, time and memory, XInput and XNet:
-  the platform layer (`port/linux/src`) on a Mac OS 9 base.
-- The MSVC string and wide-character functions, and the vendored musl maths:
-  in the tree, not yet built here.
-- 64-bit integer helpers and thread-local storage (`__divdi3`,
-  `__emutls_get_address`): libgcc, or this build's own.
+**The Mac application itself**, in a Toolbox as small as it needs:
+
+    python3 port/macos9/tools/mac_run.py <folder with maps> 120
+
+`mac_run.c` loads `Halo.pef` and has the 87 functions it imports, over Linux's
+files, with the Mac's limits kept (the partition, the 1 MB stack, names of 31
+characters, one writer to a file). `MAC_RUN_KEYS` presses keys. A fault is
+reported with the functions it is in.
+
+**The game for PowerPC Linux and x86**, from the same source, to compare:
+
+    python3 port/macos9/tools/bench_game.py            # ppc and x86
+
+With `HALO_NULL_RENDERER=1`, `HALO_FIXED_STEP=1` and `HALO_STATE_TRACE=<file>`
+each writes the state of every object and the random numbers' seed at every
+tick; the first line that differs is where the two builds part.
+`HALO_STATE_TRACE_DETAIL="<first tick> <last tick>"` adds the objects' bytes.
+
+**What it draws**: `gl_recorder.c` stands in for OpenGL (in `mac_run`, and in
+`bench_game.py --retro`'s programs) and writes the calls down; `gl_replay.c`
+draws them with Mesa:
+
+    HALO_GL_RECORD=menu.rec HALO_GL_RECORD_FRAMES="60 60" python3 port/macos9/tools/mac_run.py <folder> 60
+    gl_replay menu.rec 1024 768 menu-%ld.ppm
 
 ## Byte order
 
@@ -112,14 +148,10 @@ All 24 of the Xbox game's maps give 0 corrections, as the originals do on x86.
 What the converter reports as not reached in them (1 to 25 KB a map) is what
 the tools that made the maps left between structures to align them.
 
-Still to do in the game's code:
-
-- structures with bitfields, which gcc lays out from the other end (the event
-  headers of recorded animations are one, `source/cutscene`);
-- code that reads a value's bytes through a pointer of another size, such as
-  a script's value read as a long that holds a short (`source/hs`);
-- network messages and saved games, which must stay little-endian to play
-  with the other builds.
+In the game's code, bitfields, scripts' values, packed messages and the pixels
+it draws itself follow the machine's order or are swapped
+(`port/include/halo_byte_order.h`). Still to do: network messages, saved games
+and profiles in the other builds' order, to play with them.
 
 ## Renderer: texture combiners
 
