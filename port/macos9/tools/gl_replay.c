@@ -151,6 +151,26 @@ static void describe(unsigned mode, unsigned count, unsigned arrays, const float
 	glActiveTexture(was);
 }
 
+/* GL_REPLAY_BIG_ENDIAN=1: a recording made by the PowerPC program, whose
+texels of 16 bits are in its own order */
+static void texels_turn(void *data, unsigned size, unsigned type)
+{
+	static int turn = -1;
+	unsigned char *bytes = data, byte;
+	unsigned at;
+
+	if (turn < 0)
+		turn = getenv("GL_REPLAY_BIG_ENDIAN") != NULL;
+	if (!turn || type == GL_UNSIGNED_BYTE)
+		return;
+	for (at = 0; at + 1 < size; at += 2)
+	{
+		byte = bytes[at];
+		bytes[at] = bytes[at + 1];
+		bytes[at + 1] = byte;
+	}
+}
+
 static void draw(void)
 {
 	unsigned mode = next(), vertices = next(), count = next(), arrays = next(), index;
@@ -282,6 +302,7 @@ int main(int count, char **arguments)
 				type = next(), size = next();
 			void *data = bytes(size);
 
+			texels_turn(data, size, type);
 			glTexImage2D(target, level, internal, w, h, 0, format, type, data);
 			free(data);
 			break;
@@ -292,6 +313,7 @@ int main(int count, char **arguments)
 				type = next(), size = next();
 			void *data = bytes(size);
 
+			texels_turn(data, size, type);
 			glTexSubImage2D(target, level, x, y, w, h, format, type, data);
 			free(data);
 			break;
