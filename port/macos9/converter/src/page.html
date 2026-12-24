@@ -30,7 +30,7 @@
 				<button class="main" id="pick-image">Choose disc image</button>
 				<button class="other" id="pick-folder">Choose maps folder</button>
 			</div>
-			<p class="fine">Use an image (.iso) of your own Xbox disc, or the maps folder copied from it. You can also drop either one anywhere on this page.</p>
+			<p class="fine">Use an image (.iso) of your own Xbox disc, or the maps folder copied from it. Halo Custom Edition's maps folder works too, alone or added to the disc. You can also drop either one anywhere on this page.</p>
 			<p class="problem" id="empty-problem" role="alert"></p>
 		</div>
 
@@ -38,6 +38,7 @@
 			<h2 id="ready-title"></h2>
 			<div class="lists" id="lists"></div>
 			<p class="caution" id="caution"></p>
+			<p class="more"><button class="plain" id="add-custom">Add Halo Custom Edition maps</button> <span class="problem" id="add-problem" role="alert"></span></p>
 			<fieldset class="kinds" id="kinds">
 				<legend>What to make</legend>
 				<label><input type="radio" name="kind" value="cds" checked><span><b id="cds-name">CDs</b>To burn, then copy to the Mac's hard disk.</span></label>
@@ -50,6 +51,7 @@
 					<label>CD size<select id="cd-size"><option value="700">700 MB, 80 minutes</option><option value="650">650 MB, 74 minutes</option></select></label>
 					<label>Name of the disc<input id="volume-name" type="text" maxlength="24" value="OpenCE Halo" spellcheck="false"></label>
 					<label>Maps at a time<select id="threads"></select></label>
+					<label>Custom maps' textures<select id="texture-size"><option value="256">Up to 256, for a slow Mac</option><option value="512" selected>Up to 512</option><option value="1024">Up to 1024, for 32 MB cards</option></select></label>
 					<label class="check"><input type="checkbox" id="packed" checked>Keep the maps compressed, as on the disc. Without it they take more room and load sooner on a slow Mac.</label>
 					<label class="check" id="with-game-row"><input type="checkbox" id="with-game" checked>Put the game itself on the disc.</label>
 				</div>
@@ -80,6 +82,7 @@
 <footer>Part of <a href="https://github.com/Techniix/OpenCE_MacOS9">OpenCE for Mac OS 9</a>. The layouts of the maps are from <a href="https://github.com/SnowyMouse/invader">Invader</a>.</footer>
 <input type="file" id="image-input" accept=".iso,.xiso,.img,.map" multiple hidden>
 <input type="file" id="folder-input" webkitdirectory hidden>
+<input type="file" id="custom-input" accept=".map" multiple hidden>
 <script>
 {{script}}
 </script>

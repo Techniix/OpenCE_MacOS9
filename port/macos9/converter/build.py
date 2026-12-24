@@ -17,8 +17,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
-WORKER = ["convert.js", "zlib.js", "worker.js"]
-PAGE = ["convert.js", "disc.js", "hfs.js", "maps.js", "jobs.js", "page.js"]
+WORKER = ["convert.js", "custom_edition.js", "zlib.js", "worker.js"]
+PAGE = ["convert.js", "custom_edition.js", "disc.js", "hfs.js", "maps.js", "jobs.js", "page.js"]
 
 
 def module(name):
@@ -38,7 +38,8 @@ def main():
     parser.add_argument("-o", "--output", type=Path, default=ROOT / "build/macos9/Halo Disc to Mac.html")
     args = parser.parse_args()
     layouts = (HERE / "src/layouts.json").read_text().strip()
-    worker = "\n".join(module(name) for name in WORKER) + f"\nwork({layouts});\n"
+    wasm = base64.b64encode((HERE / "src/custom_edition.wasm").read_bytes()).decode()
+    worker = "\n".join(module(name) for name in WORKER) + f"\nwork({layouts}, Uint8Array.from(atob(\"{wasm}\"), letter => letter.charCodeAt(0)));\n"
     game = data(gzip.compress(args.game.read_bytes(), 9, mtime=0), "application/gzip") if args.game else ""
     script = "\n".join(["\"use strict\";", "(() => {", f"const WORKER = {json.dumps(worker)};", f"const GAME = {json.dumps(game)};",
                         *[module(name) for name in PAGE], "})();"]).replace("</script", "<\\/script")

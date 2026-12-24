@@ -23,8 +23,19 @@ export const LOBBY = "carousel";
 const names = new Map([...CAMPAIGN, ...MULTIPLAYER, [MENUS, "Menus"]]);
 const order = new Map([MENUS, ...MULTIPLAYER.map(([id]) => id), ...CAMPAIGN.map(([id]) => id)].map((id, at) => [id, at]));
 
-export const title = id => names.get(id) || id;
+export const title = id => isCustom(id) ? customTitle(id) : names.get(id) || id;
 export const byOrder = (a, b) => (order.get(a.id) ?? 99) - (order.get(b.id) ?? 99) || (a.id < b.id ? -1 : 1);
+
+/* Custom Edition's maps are kept apart from the disc's of the same name. A
+Mac's file has 31 letters for its name: these have less, and .map */
+const CUSTOM = "custom:";
+export const RESOURCE_MAPS = ["bitmaps", "sounds", "loc"];
+export const customId = name => CUSTOM + name;
+export const isCustom = id => id.startsWith(CUSTOM);
+export const fileOf = id => `${isCustom(id) ? id.slice(CUSTOM.length, CUSTOM.length + 27) : id}.map`;
+export const tooLong = id => isCustom(id) && id.length > CUSTOM.length + 27;
+/* (as the game's menus show it) */
+export const customTitle = id => id.slice(CUSTOM.length).replace(/[_]+/g, " ").replace(/(^| )([a-z])/g, (all, before, letter) => before + letter.toUpperCase());
 
 /* a map's identifier, from its file's name */
 export const idOf = path => path.split(/[/\\]/).pop().replace(/\.map$/i, "").toLowerCase();

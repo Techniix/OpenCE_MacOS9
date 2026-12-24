@@ -117,7 +117,15 @@ class Region {
 
 export class Swapper {
 	/* bytes: the map unpacked, its header first */
-	constructor(bytes, layouts) {
+	constructor(bytes, layouts, address) {
+		this.layouts = layouts;
+		this.problems = new Map();
+		this.templates = new Map();
+		this.visited = new Set();
+		this.open(bytes, layouts, address);
+	}
+
+	open(bytes) {
 		const header = inspect(bytes);
 
 		if (header.kind === "converted")
@@ -130,10 +138,6 @@ export class Swapper {
 			throw new MapError(`the map is cut short (${bytes.length} bytes of ${header.length})`);
 		this.bytes = bytes;
 		this.name = header.name;
-		this.layouts = layouts;
-		this.problems = new Map();
-		this.templates = new Map();
-		this.visited = new Set();
 		const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
 		this.custom = view.getUint32(CUSTOM_EDITION_AT, true) === CUSTOM_EDITION_SIGNATURE;
 		this.base = this.custom ? CUSTOM_EDITION_TAG_BASE : TAG_BASE;
@@ -599,6 +603,35 @@ export class Swapper {
 		out.subarray(0x60, 0x62).reverse();
 		return out;
 	}
+}
+
+/* a structure bsp of a Custom Edition map, that loads to an address, by
+itself: where its pointers are */
+class Structure extends Swapper {
+	open(bytes, layouts, address) {
+		this.pointers = new Set();
+		this.all = this.regions = [new Region("structure bsp", address, 0, bytes)];
+		this.structures(this.long(address), "ScenarioStructureBSP", 1);
+	}
+
+	link(element, structure, link) {
+		const [offset, name, kind] = link;
+		this.pointers.add(element + offset + (kind === 2 ? 12 : 4) - this.regions[0].address);
+		/* (it has no compressed vertices yet) */
+		if (name !== "compressed vertices")
+			super.link(element, structure, link);
+	}
+
+	buffer() {
+		return 0;
+	}
+}
+
+/* their places in its data; none if it is not understood */
+export function structurePointers(bytes, address, layouts) {
+	const structure = new Structure(bytes, layouts, address);
+	/* (its references' names are in the map's tags, which are not here) */
+	return [...structure.problems.keys()].every(what => what.endsWith("outside the tags")) ? [...structure.pointers] : [];
 }
 
 /* whether a map's body is a zlib stream (the retail disc's maps are) */

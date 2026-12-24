@@ -9,6 +9,9 @@
   be, lists and gives the same maps as the files;
 - hfsutils reads the discs it makes, and gives each file back with its type,
   creator and resources; many small maps are shared out over several CDs;
+- a small Custom Edition map (tools/test_cache_file_formats.py's, which wants
+  pytest) comes out one of the Xbox's kind, its picture and vertices as they
+  should be, or is left out with a reason;
 - layouts.json is as make_layouts.py makes it now.
 """
 
@@ -87,6 +90,45 @@ def hfs(*arguments, **options):
     return subprocess.run(arguments, capture_output=True, check=True, **options).stdout
 
 
+def custom_edition(folder, check):
+    sys.path.insert(0, str(HERE.parents[2] / "tools"))
+    try:
+        import test_cache_file_formats as formats
+    except ImportError:
+        print("not checked: Custom Edition's maps (there is no pytest)")
+        return
+    made = formats.Map(model={}, bsp_material={}, shaders=[("scex", {})], in_map_bitmap=(2, 4, 0, 11, 1))
+    path = made.write(folder)
+    patched = bytearray(path.read_bytes())
+    # (the bitmap's depth, which the loader's own tests leave 0)
+    struct.pack_into("<H", patched, made.where["in_map_bitmap"] + 8, 1)
+    path.write_bytes(patched)
+    cli("--custom", folder, "-o", folder / "out", "--maps")
+    out = (folder / "out/test.map").read_bytes()
+    version, length = struct.unpack_from(">2I", out, 4)
+    tags, size = struct.unpack_from(">2I", out, 0x10)
+    base = 0x40440000
+
+    def long(address):
+        return struct.unpack_from(">I", out, tags + address - base)[0]
+    check("a Custom Edition map made the Xbox's", out[:4] == b"head" and version == 5 and length == len(out) and
+          out[0x70:0x74] == b"ceMc" and long(base + 0x20) == 0x74616773 and tags + size == length)
+    pixels = long(made.addresses["in map bitmap data"] + 0x18)
+    plain, places = bytes(range(32)), (0, 1, 2, 3, 4, 5, 6, 7)
+    check("its picture swizzled", out[pixels:pixels + 32] == b"".join(plain[place * 4:place * 4 + 4] for place in places))
+    instances = long(base)
+    models = [index for index in range(long(base + 12)) if long(instances + index * 32) == 0x6d6f6465]
+    check("its model with buffers", len(models) == 1 and long(base + 0x10) == 1 and long(long(base + 0x14) + 4) > base)
+    level = made.where["reference"] - made.where["tag_data"] + base
+    offset, bytes_, address = (long(level + place) for place in (0, 4, 8))
+    check("its level at the end of the tag cache", address + bytes_ <= base + 0x1700000 and
+          struct.unpack_from(">I", out, offset + 0x14)[0] == 0x73627370 and struct.unpack_from(">I", out, offset + 4)[0] == 1)
+    (folder / "bitmaps.map").unlink()
+    said = subprocess.run(["node", str(HERE / "cli.mjs"), "--custom", str(folder), "-o", str(folder / "none"), "--maps"],
+                          capture_output=True, text=True)
+    check("a map whose files are missing is left out", said.returncode == 1 and "bitmaps.map" in said.stdout)
+
+
 def main():
     definitions, checks = TagDefinitions(), []
 
@@ -137,6 +179,7 @@ def main():
             const used = discs.map((disc, index) => disc.maps.reduce((sum, map) => sum + map.size, index ? 0 : 10));
             console.log(discs.flatMap(disc => disc.maps).length, Math.max(...used) <= 40);"""], capture_output=True, text=True, check=True).stdout
         check("maps shared out over CDs, none over its size", shared.split() == ["30", "true"])
+        custom_edition(folder / "custom", check)
     before = (HERE / "src/layouts.json").read_text()
     subprocess.run([sys.executable, str(HERE / "make_layouts.py")], check=True, stdout=subprocess.DEVNULL)
     check("layouts.json is up to date", (HERE / "src/layouts.json").read_text() == before)

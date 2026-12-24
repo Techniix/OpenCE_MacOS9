@@ -6,7 +6,7 @@ custom_edition.wasm (../custom_edition/convert_ce.c), then its numbers turned
 as an Xbox map's are (convert.js).
 */
 
-import { MapError, Swapper } from "./convert.js";
+import { MapError, Swapper, structurePointers } from "./convert.js";
 
 /* (enum resource_map_type's order, after the map itself) */
 export const RESOURCES = ["bitmaps", "sounds", "loc"];
@@ -20,7 +20,7 @@ const PIECE = 1 << 22;
 /* wasm: its module's bytes. files: { map, bitmaps, sounds, loc }, each {
 size, read(offset, size) }, which gives bytes at once, or missing */
 class Converter {
-	constructor(wasm, files, progress = () => {}) {
+	constructor(wasm, files, layouts, progress = () => {}) {
 		this.files = [files.map, ...RESOURCES.map(name => files[name])];
 		this.parts = [];
 		this.size = 0;
@@ -28,6 +28,13 @@ class Converter {
 			page: {
 				read: (file, offset, size, to) => this.read(this.files[file], offset >>> 0, size >>> 0, to >>> 0),
 				write: (offset, from, size) => this.write(offset >>> 0, from >>> 0, size >>> 0),
+				pointers: (data, size, address, places, room) => {
+					const found = structurePointers(this.bytes(data >>> 0, size >>> 0).slice(), address >>> 0, layouts);
+					if (found.length > room >>> 0)
+						return 0;
+					new Uint32Array(this.exports.memory.buffer, places >>> 0, found.length).set(found);
+					return found.length;
+				},
 				progress: part => progress(part / 1000),
 			},
 			/* (the C library's files, of which there are none) */
@@ -90,9 +97,29 @@ class Converter {
 /* the files a Custom Edition map needs beside it: some of RESOURCES */
 export const resourcesNeeded = (wasm, map) => new Converter(wasm, { map }).needs();
 
+/* the same without the converter, by a source's first bytes and its table of
+tags; read(offset, size) gives a promise of bytes. Each tag says whether a
+resource map holds it (cache_file_formats.c) */
+export async function resourcesNamed(read) {
+	const view = async (offset, size) => { const bytes = await read(offset, size); return new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength); };
+	const kinds = { 0x6269746d: 0, 0x736e6421: 1, 0x666f6e74: 2, 0x75737472: 2, 0x686d7420: 2 }, needed = new Set();
+	try {
+		const header = await view(0, 0x800), tags = header.getUint32(0x10, true), first = await view(tags, 0x28);
+		const count = Math.min(first.getUint32(12, true), 0xffff), table = await view(tags + first.getUint32(0, true) - 0x40440000, count * 32);
+		for (let index = 0; index < count; index++) {
+			const kind = kinds[table.getUint32(index * 32, true)];
+			if (kind !== undefined && table.getUint32(index * 32 + 24, true))
+				needed.add(kind);
+		}
+	} catch {
+		/* (a damaged map: the converter says so) */
+	}
+	return RESOURCES.filter((name, index) => needed.has(index));
+}
+
 /* { bytes, name, tags, notes } */
 export function convertCustomEdition(files, wasm, layouts, { side = TEXTURE_SIDES.normal, note = () => {}, progress = () => {} } = {}) {
-	const converter = new Converter(wasm, files, progress);
+	const converter = new Converter(wasm, files, layouts, progress);
 	const missing = converter.needs().filter(name => !files[name]);
 
 	if (missing.length)

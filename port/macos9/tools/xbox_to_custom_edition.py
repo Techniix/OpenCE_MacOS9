@@ -44,11 +44,14 @@ class Pointers(map_swap.Swapper):
     """the map walked, and where its pointers are"""
 
     def __init__(self, path, definitions):
-        self.pointers = set()
+        # (the levels load one where another did: each has its own)
+        self.pointers, self.level_pointers = set(), {}
         super().__init__(path, definitions)
 
     def link(self, element, offset, structure, name, field):
-        self.pointers.add(element + offset + {map_swap.DATA: 12}.get(field.type, 4))
+        inside = self.find(element, 1)[0]
+        pointers = self.pointers if inside is self.tags else self.level_pointers.setdefault(inside.offset, set())
+        pointers.add(element + offset + {map_swap.DATA: 12}.get(field.type, 4))
         super().link(element, offset, structure, name, field)
 
 
@@ -219,6 +222,25 @@ class Builder:
         self.file += data
         return len(self.file) - len(data)
 
+    # ---------- where things go
+
+    def cut_find(self):
+        """the models' buffers, vertices and strips, one piece of the tags: they
+        are left out"""
+        header = struct.unpack_from("<9I", self.tags)
+        ends = [header[5], header[5] + header[4] * 12, header[7] + header[6] * 12]
+        for _, _, group, address in self.table():
+            if group == "mode":
+                for geometry in self.block(address + 0xd0, 0x30):
+                    for part in self.block(geometry + 0x24, 0x68):
+                        ends.append(self.long(self.long(part + 0x50) + 4) + (self.long(part + 0x48) + 2) * 2)
+                        ends.append(self.long(self.long(part + 0x64) + 4) + self.long(part + 0x58) * 32)
+        self.cut = min(header[5], header[7]) + 15 & ~15, max(ends) & ~15
+
+    def moved(self, address):
+        """an address of the old map's tags, in the new one's"""
+        return address + DELTA - (self.cut[1] - self.cut[0] if address >= self.cut[1] else 0)
+
     # ---------- models
 
     def model(self, address):
@@ -249,6 +271,7 @@ class Builder:
         data = bytearray(region.data.tobytes())
         base = region.address
         structure = struct.unpack_from("<I", data)[0]
+        pointers = self.old.level_pointers[region.offset]
 
         def long(address):
             return struct.unpack_from("<I", data, address - base)[0]
@@ -270,17 +293,22 @@ class Builder:
             struct.pack_into("<HHIIII", data, it + 0xc4 - base, 2, 0, lit, 0, 0, 0)
             struct.pack_into("<iIII", data, it + 0xd8 - base, len(vertices), 0, 0, where)
             struct.pack_into("<iIII", data, it + 0xec - base, 0, 0, 0, 0)
-            self.old.pointers.discard(it + 0xec + 12)
+            pointers.discard(it + 0xec + 12)
         struct.pack_into("<IIIIII", data, 0, structure, 0, 0, 0, 0, 0x73627370)
         data += b"\0" * (-len(data) % 0x800)
-        delta = BASE + ROOM - len(data) - base
-        for pointer in [pointer for pointer in self.old.pointers if base <= pointer < base + len(region.data)] + [base]:
+        # (the vertices as they were lie between the header and the structure)
+        cut = structure - base - 0x20
+        size = len(data) - cut
+        size += -size % 0x800
+        delta = BASE + ROOM - size - base
+        for pointer in [*pointers, base]:
             value = long(pointer)
             if base <= value < base + len(data):
-                struct.pack_into("<I", data, pointer - base, value + delta)
-            elif OLD <= value < OLD + len(self.old.tags.data):
-                struct.pack_into("<I", data, pointer - base, value + DELTA)
-        return data, base + delta
+                struct.pack_into("<I", data, pointer - base, value + delta - cut)
+            elif OLD <= value < OLD + len(self.tags):
+                struct.pack_into("<I", data, pointer - base, self.moved(value))
+        data[0x20:0x20 + cut] = b""
+        return data.ljust(size, b"\0"), base + delta
 
     # ---------- bitmaps
 
@@ -345,6 +373,7 @@ class Builder:
 
     def build(self, resources, ogg):
         bitmaps, sounds = [], []
+        self.cut_find()
         orders = self.orders()
         moved = 0
         for index, at, group, address in list(self.table()):
@@ -412,7 +441,8 @@ class Builder:
         size = len(self.tags)
         for pointer in self.old.pointers:
             if OLD <= pointer < OLD + size and OLD <= self.long(pointer) < OLD + size:
-                self.put(pointer, self.long(pointer) + DELTA)
+                self.put(pointer, self.moved(self.long(pointer)))
+        self.tags[self.cut[0] - OLD:self.cut[1] - OLD] = b""
         self.tags = bytearray(16) + self.tags
         struct.pack_into("<10I", self.tags, 0, instances + DELTA, scenario, checksum, count, 1, model_offset, 1, len(self.models),
                          len(self.models) + len(self.strips), 0x74616773)

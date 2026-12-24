@@ -5,9 +5,10 @@ The converter's page: a disc in, CDs out.
 */
 
 import { inspect } from "./convert.js";
+import { resourcesNamed } from "./custom_edition.js";
 import { findDisc, listDisc } from "./disc.js";
 import { countDiscs, makeVolumes, whatIsMissing } from "./jobs.js";
-import { CAMPAIGN, MENUS, MULTIPLAYER, byOrder, idOf, title } from "./maps.js";
+import { CAMPAIGN, MENUS, MULTIPLAYER, RESOURCE_MAPS, byOrder, customId, fileOf, idOf, isCustom, title, tooLong } from "./maps.js";
 
 const at = id => document.getElementById(id);
 const SVG = "http://www.w3.org/2000/svg";
@@ -27,7 +28,7 @@ function element(name, attributes = {}, ...children) {
 }
 
 /* the maps: { id, title, file, size, chosen, arc, state, done, data } */
-let maps = [], sourceName = "", workers = [], stopped = false, volumes = [];
+let maps = [], resources = {}, sourceName = "", workers = [], stopped = false, volumes = [];
 let game = null;
 
 const stage = name => { at("app").dataset.stage = name; };
@@ -83,17 +84,25 @@ function blankDisc() {
 
 /* ---------- opening */
 
-async function openFiles(files, name) {
-	const problem = at("empty-problem"), found = new Map();
+/* adding: to the maps there are already */
+async function openFiles(files, name, adding = false) {
+	const problem = at(adding ? "add-problem" : "empty-problem"), found = new Map(), given = {};
 
 	problem.textContent = "";
-	hub("…", "reading");
+	if (!adding)
+		hub("…", "reading");
 	try {
 		if (!files.length)
 			throw new Error("There is nothing in it to read.");
 		for (const file of files) {
 			if (/\.map$/i.test(file.name)) {
-				found.set(idOf(file.name), file);
+				const id = idOf(file.name), first = new Uint8Array(await file.slice(0, 0x800).arrayBuffer());
+				/* (Custom Edition's shared files, by their names and first byte) */
+				if (RESOURCE_MAPS.includes(id) && first[0] === RESOURCE_MAPS.indexOf(id) + 1 && !first[1])
+					given[id] = file;
+				else
+					found.set(inspect(first).kind === "custom" || inspect(first).custom ?
+						customId(file.name.replace(/\.map$/i, "")) : id, file);
 				continue;
 			}
 			if (files.length > 1 && !/\.(iso|xiso|img)$/i.test(file.name))
@@ -112,30 +121,45 @@ async function openFiles(files, name) {
 			if (!found.size)
 				throw new Error("That is an Xbox disc, but not Halo's: it has no maps folder.");
 		}
-		if (!found.size)
+		if (!found.size && !(adding && Object.keys(given).length))
 			throw new Error("There are no .map files there. Choose the maps folder itself, or an image of the disc.");
+		if (!adding)
+			resources = {};
+		Object.assign(resources, given);
 		const opened = [], refused = [];
 		for (const [id, file] of found) {
 			const about = inspect(new Uint8Array(await file.slice(0, 0x800).arrayBuffer()));
-			if (about.kind === "xbox" || about.kind === "converted")
-				opened.push({ id, title: title(id), file, size: file.size, chosen: true, already: about.kind === "converted" });
+			if (about.kind === "xbox" || about.kind === "converted" || about.kind === "custom")
+				opened.push({ id, title: title(id), file, size: file.size, chosen: true, already: about.kind === "converted",
+					needs: about.kind === "custom" ? await resourcesNamed(async (offset, length) =>
+						new Uint8Array(await file.slice(offset, offset + length).arrayBuffer())) : [] });
 			else
 				refused.push(about.kind);
 		}
-		if (!opened.length) {
+		if (!opened.length && refused.length) {
 			throw new Error(refused.includes("pc") ?
-				"Those are the maps of Halo for the PC. This needs the ones from the Xbox disc." :
-				"Those .map files are not from Halo on the Xbox.");
+				"Those are the maps of Halo for the PC. This needs the ones from the Xbox disc, or Custom Edition's." :
+				"Those .map files are not from Halo on the Xbox or Custom Edition.");
 		}
+		if (adding)
+			opened.push(...maps.filter(map => !opened.some(other => other.id === map.id)));
+		else
+			sourceName = name;
 		maps = opened.sort(byOrder);
-		sourceName = name;
+		if (maps.every(map => isCustom(map.id)))
+			document.querySelector("input[name=kind][value=maps]").checked = true;
 		showReady();
 	} catch (error) {
-		blankDisc();
 		problem.textContent = error.message;
+		if (adding)
+			return;
+		blankDisc();
 		stage("empty");
 	}
 }
+
+/* Custom Edition's files a map needs that have not been given */
+const lacks = map => (map.needs || []).filter(name => !resources[name]).map(name => `${name}.map`);
 
 async function dropped(items) {
 	const files = [], entries = [...items].map(item => item.webkitGetAsEntry && item.webkitGetAsEntry()).filter(Boolean);
@@ -155,7 +179,7 @@ async function dropped(items) {
 	};
 	for (const entry of entries)
 		await walk(entry);
-	openFiles(files, entries.length === 1 ? entries[0].name : counted(files.length, "file"));
+	openFiles(files, entries.length === 1 ? entries[0].name : counted(files.length, "file"), at("app").dataset.stage === "ready");
 }
 
 /* ---------- choosing */
@@ -163,9 +187,9 @@ async function dropped(items) {
 function mapList(name, members) {
 	const all = element("input", { type: "checkbox" });
 	const rows = members.map(map => {
-		const box = element("input", { type: "checkbox", checked: map.chosen });
+		const missing = lacks(map), box = element("input", { type: "checkbox", checked: map.chosen, disabled: missing.length > 0 });
 		box.addEventListener("change", () => { map.chosen = box.checked; update(); });
-		const row = element("li", {}, element("label", {}, box, element("span", {}, map.title), element("small", {}, megabytes(map.size))));
+		const row = element("li", {}, element("label", {}, box, element("span", {}, map.title), element("small", {}, missing.length ? `needs ${missing.join(", ")}` : megabytes(map.size))));
 		row.addEventListener("pointerenter", () => map.arc.classList.add("shown"));
 		row.addEventListener("pointerleave", () => map.arc.classList.remove("shown"));
 		map.box = box;
@@ -179,7 +203,7 @@ function mapList(name, members) {
 	};
 	all.addEventListener("change", () => {
 		for (const map of members)
-			map.box.checked = map.chosen = all.checked;
+			map.box.checked = map.chosen = all.checked && !map.box.disabled;
 		update();
 	});
 	const count = members.filter(map => map.chosen).length;
@@ -191,7 +215,14 @@ function mapList(name, members) {
 function showReady() {
 	const campaign = new Set(CAMPAIGN.map(([id]) => id)), multiplayer = new Set(MULTIPLAYER.map(([id]) => id));
 	const lists = [["Campaign", maps.filter(map => campaign.has(map.id))], ["Multiplayer", maps.filter(map => multiplayer.has(map.id))],
-		["Other maps", maps.filter(map => !campaign.has(map.id) && !multiplayer.has(map.id) && map.id !== MENUS)]];
+		["Custom Edition", maps.filter(map => isCustom(map.id))],
+		["Other maps", maps.filter(map => !campaign.has(map.id) && !multiplayer.has(map.id) && !isCustom(map.id) && map.id !== MENUS)]];
+	for (const map of maps) {
+		const missing = lacks(map).length > 0;
+		if (missing || map.waited)
+			map.chosen = !missing;
+		map.waited = missing;
+	}
 	const pieces = arcs(at("arcs"), maps, 159, .005);
 
 	at("arcs").removeAttribute("class");
@@ -221,13 +252,19 @@ function showChoice() {
 	at("cds-name").textContent = some.length ? counted(discs, "CD") : "CDs";
 	at("start").textContent = what === "cds" ? `Make ${counted(discs, "CD")}` : what === "image" ? "Make the disk image" : `Convert ${counted(some.length, "map")}`;
 	at("start").disabled = !others;
-	at("caution").textContent = others ? whatIsMissing(some.map(map => map.id)) : "";
+	const missing = [...new Set(maps.flatMap(lacks))], long = some.filter(map => tooLong(map.id));
+	at("caution").textContent = missing.length ?
+		`Some custom maps use files that come with Halo Custom Edition: ${missing.join(", ")}. They are in its maps folder. Add them with the button below.` :
+		long.length ? `${long.map(map => map.title).join(", ")}: a Mac's file names are shorter. It plays, but not in network games with other computers.` :
+		others && what !== "maps" ? whatIsMissing(some.map(map => map.id)) : "";
 	at("cd-size").disabled = what !== "cds";
 	at("volume-name").disabled = what === "maps";
 	at("with-game").disabled = what === "maps";
 	at("command").textContent = ["node cli.mjs", JSON.stringify(sourceName || "halo.iso"), "-o out",
 		...what === "maps" ? ["--maps"] : what === "image" ? ["--image"] : at("cd-size").value === "650" ? ["--cd-size 650"] : [],
-		...some.length < maps.length ? [`--only ${some.map(map => map.id).join(",")}`] : [],
+		...some.length < maps.length ? [`--only ${some.filter(map => !isCustom(map.id)).map(map => map.id).join(",")}`] : [],
+		...some.some(map => isCustom(map.id)) ? ["--custom maps/"] : [],
+		...at("texture-size").value === "512" ? [] : [`--texture-size ${at("texture-size").value}`],
 		...at("packed").checked ? [] : ["--unpacked"],
 		...what !== "maps" && at("volume-name").value !== "OpenCE Halo" ? [`--name ${JSON.stringify(at("volume-name").value)}`] : [],
 		...withGame() ? ["--game Halo.bin"] : []].join(" ");
@@ -252,14 +289,22 @@ function turnAll(some) {
 			const map = queue.shift();
 			worker.map = map;
 			if (map)
-				worker.postMessage({ job: map.id, file: map.file, packed: at("packed").checked });
+				worker.postMessage({ job: map.id, file: map.file, packed: at("packed").checked,
+					custom: isCustom(map.id) && !map.already ? { ...resources, side: Number(at("texture-size").value) } : null });
 		};
 		workers = Array.from({ length: Math.min(Number(at("threads").value), left) }, () => {
 			const worker = new Worker(source);
 			worker.onmessage = ({ data }) => {
 				const map = worker.map;
 				if (data.step) {
-					map.share = SHARES[data.step];
+					map.share = data.step === "custom" ? .05 + data.part * .9 : SHARES[data.step];
+				} else if (data.error && isCustom(map.id)) {
+					/* (anyone's map: the others are made without it) */
+					map.state = "bad";
+					map.arc.classList.add("bad");
+					map.share = 1;
+					map.why = data.error.replace(/\.$/, "");
+					left--;
 				} else if (data.error) {
 					map.state = "bad";
 					map.arc.classList.add("bad");
@@ -268,6 +313,7 @@ function turnAll(some) {
 				} else {
 					map.share = 1;
 					map.data = data.data;
+					map.notes = data.done.notes || [];
 					left--;
 				}
 				filled(map.arc, map.share);
@@ -298,6 +344,7 @@ async function start() {
 		map.share = 0;
 		map.state = "";
 		map.data = null;
+		map.why = "";
 		map.arc.classList.remove("bad");
 	}
 	at("busy-title").textContent = `Turning ${counted(some.length, "map")} around`;
@@ -307,11 +354,14 @@ async function start() {
 	at("done-problem").textContent = "";
 	try {
 		await turnAll(some);
-		const made = some.map(({ id, title: name, data }) => ({ id, title: name, data, size: data.size }));
-		volumes = what === "maps" ? made.map(map => ({ name: map.title, file: `${map.id}.map`, maps: [map], parts: [map.data], loose: true })) :
+		const made = some.filter(map => map.data).map(({ id, title: name, data }) => ({ id, title: name, data, size: data.size }));
+		if (!made.length)
+			throw new Error(some.map(map => `${map.title}: ${map.why}.`).join(" "));
+		volumes = what === "maps" ? made.map(map => ({ name: map.title, file: fileOf(map.id), maps: [map], parts: [map.data], loose: true })) :
 			makeVolumes(made, { game: withGame() ? game : null, kind: what, cdSize: at("cd-size").value,
 				name: at("volume-name").value.trim() || "OpenCE Halo" });
 		showDone(what);
+		showNotes(some);
 	} catch (error) {
 		if (stopped)
 			return;
@@ -408,7 +458,9 @@ function showDone(what) {
 		at("results").replaceChildren(...volumes.map((volume, index) => result(volume.name,
 			`${index === 0 && withGame() ? "The game, " : ""}${short(volume.maps)}. ${megabytes(size(volume))}`, volume.maps, "Save", button => save(volume, button))));
 	}
-	const steps = what === "maps" ? ["Copy the files into the maps folder beside Halo on your Mac.", "Open Halo."] : what === "cds" ? [
+	const steps = what === "maps" ? [
+		...volumes.some(volume => !isCustom(volume.maps[0].id)) ? ["Copy the files into the maps folder beside Halo on your Mac."] : [],
+		...volumes.some(volume => isCustom(volume.maps[0].id)) ? ["Copy the custom maps into a folder named custom_maps beside Halo."] : [], "Open Halo."] : what === "cds" ? [
 		`Save ${volumes.length > 1 ? "each image" : "the image"}, then burn it as an image: "Burn disc image" on Windows, "Burn" in the Finder's menu on a newer Mac. Copying the file onto a blank disc does not work.`,
 		"On the Mac, drag the OpenCE Halo folder from the CD to the hard disk.",
 		...volumes.length > 1 ? [`From ${volumes.length > 2 ? "the other CDs" : "the second CD"}, drag the maps into the maps folder you copied.`] : [],
@@ -419,6 +471,15 @@ function showDone(what) {
 		steps.splice(steps.length - 1, 0, "Put the game itself in the OpenCE Halo folder: it is not on the disc.");
 	at("steps").replaceChildren(...steps.map(step => element("li", {}, step)));
 	stage("done");
+}
+
+/* what could not be made of the custom maps, or not all of it */
+function showNotes(some) {
+	const lines = some.filter(map => map.why).map(map => `${map.title} was left out: ${map.why}.`);
+	for (const map of some)
+		if (map.data && map.notes && map.notes.length)
+			lines.push(`${map.title}: ${map.notes[0]}${map.notes.length > 1 ? ` (and ${map.notes.length - 1} more like it)` : ""}`);
+	at("done-problem").replaceChildren(...lines.map(line => element("span", {}, line)));
 }
 
 /* ---------- the page */
@@ -432,15 +493,16 @@ function wire() {
 	at("again").addEventListener("click", showReady);
 	at("start").addEventListener("click", start);
 	at("cancel").addEventListener("click", () => { stopped = true; stopWorkers(); showReady(); });
-	for (const id of ["image-input", "folder-input"]) {
+	at("add-custom").addEventListener("click", () => at("custom-input").click());
+	for (const id of ["image-input", "folder-input", "custom-input"]) {
 		at(id).addEventListener("change", ({ target }) => {
 			const files = [...target.files];
 			if (files.length)
-				openFiles(files, id === "folder-input" ? files[0].webkitRelativePath.split("/")[0] : files.length === 1 ? files[0].name : counted(files.length, "file"));
+				openFiles(files, id === "folder-input" ? files[0].webkitRelativePath.split("/")[0] : files.length === 1 ? files[0].name : counted(files.length, "file"), id === "custom-input");
 			target.value = "";
 		});
 	}
-	for (const id of ["kinds", "cd-size", "packed", "with-game", "volume-name"])
+	for (const id of ["kinds", "cd-size", "packed", "texture-size", "with-game", "volume-name"])
 		at(id).addEventListener("input", showChoice);
 	addEventListener("dragover", event => { event.preventDefault(); document.body.classList.add("dropping"); });
 	addEventListener("dragleave", event => { if (!event.relatedTarget) document.body.classList.remove("dropping"); });

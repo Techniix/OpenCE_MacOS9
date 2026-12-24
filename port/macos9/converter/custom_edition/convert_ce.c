@@ -74,6 +74,9 @@ the renderer skins at once (rasterizer.h) */
 
 IMPORT(read) int page_read(int file, uint32_t offset, uint32_t size, void *buffer);
 IMPORT(write) void page_write(uint32_t offset, void const *data, uint32_t size);
+/* where the pointers are in a structure bsp's data that is loaded to address:
+their count, their places in room for so many */
+IMPORT(pointers) uint32_t page_pointers(void const *data, uint32_t size, uint32_t address, uint32_t *places, uint32_t room);
 /* parts in a thousand done */
 IMPORT(progress) void page_progress(int part);
 
@@ -388,8 +391,8 @@ static int models_convert(struct custom_edition_load_report const *report, uint3
 	used = (used + 15) & ~15u;
 	if (used + needed > limit)
 	{
-		return fail("the map is too large: its tags and models take %u MB, and with its level more than the 23 there are",
-			(unsigned)((used + needed + (1 << 20) - 1) >> 20));
+		return fail("the map is too large for a Mac: its tags and models alone take %u MB of 23",
+			(unsigned)((used + needed + (1 << 19)) >> 20));
 	}
 	memset(tags + used, 0, needed);
 	models.vertex_buffer_at = used;
@@ -411,134 +414,189 @@ static int models_convert(struct custom_edition_load_report const *report, uint3
 
 /* ---------- levels */
 
-/* a level's data: its header moved to more room before it, with its materials'
-D3D buffers; each material's vertices compressed where they lie. reference is
-the scenario's */
+/* bytes of a level that are no longer used */
+struct unused { uint32_t start, size; };
+
+static uint32_t moved_by(struct unused const *unused, uint32_t count, uint32_t offset)
+{
+	uint32_t by = 0;
+
+	for (; count && unused->start < offset; count--, unused++)
+		by += unused->size;
+	return by;
+}
+
+static int unused_order(void const *a, void const *b)
+{
+	uint32_t first = ((struct unused const *)a)->start, second = ((struct unused const *)b)->start;
+
+	return first < second ? -1 : first > second;
+}
+
+/* a level's data: each material's vertices compressed, what that leaves
+empty taken out, and before it a header with the D3D buffers of its
+materials, all of it at the end of the tag cache. reference is the
+scenario's */
 static int level_convert(uint8_t *reference)
 {
 	uint32_t offset = get32(reference), size = get32(reference + 4), address = get32(reference + 8);
-	uint32_t pass, count = 0, more, structure, at;
-	uint8_t *data;
+	uint32_t structure, lightmaps, first, lightmap, count = 0, more, seen = 0, place, new_size, base, index;
+	uint32_t *places, place_count, unused_count = 0;
+	struct unused *unused;
+	uint8_t *data, *header;
 
 	if (size < 0x18 || size > ROOM || address < BASE || address - BASE > ROOM - size)
 		return fail("a level of the map is damaged");
-	/* (room for the buffers of as many materials as the data could hold) */
 	data = malloc(size);
 	if (!data || !combined_read(offset, size, data))
 		return fail("a level of the map could not be read");
 #define INSIDE(pointer, bytes) ((pointer) >= address && (pointer) - address <= size && (bytes) <= size - ((pointer) - address))
+#define AT(pointer) (data + ((pointer) - address))
 	structure = get32(data);
 	if (!INSIDE(structure, 0x288))
 		return fail("a level of the map is damaged");
-	more = 0;
-	for (pass = 0; pass < 2; pass++)
+	lightmaps = get32(AT(structure) + 0x104);
+	first = get32(AT(structure) + 0x108);
+	if (lightmaps > size / 0x20 || (lightmaps && !INSIDE(first, lightmaps * 0x20)))
+		return fail("a level's lightmaps are damaged");
+	for (lightmap = 0; lightmap < lightmaps; lightmap++)
 	{
-		uint32_t lightmaps = get32(data + (structure - address) + 0x104), lightmap;
-		uint32_t first = get32(data + (structure - address) + 0x108);
-		uint32_t seen = 0;
+		uint32_t materials = get32(AT(first) + lightmap * 0x20 + 0x14);
 
-		if (lightmaps > size / 0x20 || (lightmaps && !INSIDE(first, lightmaps * 0x20)))
-			return fail("a level's lightmaps are damaged");
-		for (lightmap = 0; lightmap < lightmaps; lightmap++)
+		if (materials > size / 0x100 || (materials && !INSIDE(get32(AT(first) + lightmap * 0x20 + 0x18), materials * 0x100)))
+			return fail("a level's materials are damaged");
+		count += materials;
+	}
+	if (count > size / 0x100)
+		return fail("a level's materials are damaged");
+	/* (its pointers are found before anything of it changes) */
+	places = malloc(size);
+	unused = malloc((count + 1) * sizeof(*unused));
+	if (!places || !unused)
+		return fail("out of memory");
+	place_count = page_pointers(data, size, address, places, size / 4);
+	for (lightmap = 0; lightmap < lightmaps; lightmap++)
+	{
+		uint8_t *element = AT(first) + lightmap * 0x20;
+		uint32_t materials = get32(element + 0x14), start = get32(element + 0x18), material;
+
+		for (material = 0; material < materials; material++)
 		{
-			uint8_t *element = data + (first - address) + lightmap * 0x20;
-			uint32_t materials = get32(element + 0x14), start = get32(element + 0x18), material;
+			uint8_t *it = AT(start) + material * 0x100, *source, *target;
+			uint32_t vertices = get32(it + 0xb4), lit = get32(it + 0xc8), pointer = get32(it + 0xd8 + 12), end;
 
-			if (materials > size / 0x100 || (materials && !INSIDE(start, materials * 0x100)))
-				return fail("a level's materials are damaged");
-			for (material = 0; material < materials; material++, seen++)
+			if (vertices > 0xffff || lit > 0xffff || !INSIDE(pointer, vertices * 56 + lit * 20))
+				return fail("a level's vertices are damaged");
+			/* (in place: what is written never passes what is read) */
+			source = target = AT(pointer);
+			for (index = 0; index < vertices; index++, source += 56, target += 32)
 			{
-				uint8_t *it = data + (start - address) + material * 0x100, *source, *target;
-				uint32_t vertices = get32(it + 0xb4), lit = get32(it + 0xc8), pointer = get32(it + 0xd8 + 12), index;
+				uint32_t normal = compress_vector(source + 12), binormal = compress_vector(source + 24);
+				uint32_t tangent = compress_vector(source + 36);
 
-				if (!pass)
-					continue;
-				if (vertices > 0xffff || lit > 0xffff || !INSIDE(pointer, vertices * 56 + lit * 20))
-					return fail("a level's vertices are damaged");
-				/* (in place: what is written never passes what is read) */
-				source = target = data + (pointer - address);
-				for (index = 0; index < vertices; index++, source += 56, target += 32)
-				{
-					uint32_t normal = compress_vector(source + 12), binormal = compress_vector(source + 24);
-					uint32_t tangent = compress_vector(source + 36);
-
-					memmove(target, source, 12);
-					memmove(target + 24, source + 48, 8);
-					put32(target + 12, normal);
-					put32(target + 16, binormal);
-					put32(target + 20, tangent);
-				}
-				for (index = 0; index < lit; index++, source += 20, target += 8)
-				{
-					uint32_t light = compress_vector(source);
-					uint32_t u = compress_short(getf(source + 12)), v = compress_short(getf(source + 16));
-
-					put32(target, light);
-					put16(target + 4, u);
-					put16(target + 6, v);
-				}
-				memset(target, 0, (size_t)(source - target));
-				/* (the buffers' places, from the new header) */
-				at = address - more + 0x18 + seen * 12;
-				memset(it + 0xb0, 0, 0x28);
-				put16(it + 0xb0, 1);
-				put32(it + 0xb4, vertices);
-				put32(it + 0xc0, at);
-				put16(it + 0xc4, 3);
-				put32(it + 0xc8, lit);
-				put32(it + 0xd4, lit ? at + count * 12 : 0);
-				put32(it + 0xd8, 0);
-				put32(it + 0xec, vertices * 32 + lit * 8);
-				put32(it + 0xec + 12, pointer);
+				memmove(target, source, 12);
+				memmove(target + 24, source + 48, 8);
+				put32(target + 12, normal);
+				put32(target + 16, binormal);
+				put32(target + 20, tangent);
 			}
-		}
-		if (!pass)
-		{
-			count = seen;
-			more = (0x18 + count * 24 + 31) & ~31u;
-			if (address - BASE < used + more)
-				return fail("the map is too large: its tags, models and level take more than the 23 MB there are");
+			for (index = 0; index < lit; index++, source += 20, target += 8)
+			{
+				uint32_t light = compress_vector(source);
+				uint32_t u = compress_short(getf(source + 12)), v = compress_short(getf(source + 16));
+
+				put32(target, light);
+				put16(target + 4, u);
+				put16(target + 6, v);
+			}
+			memset(target, 0, (size_t)(source - target));
+			/* (what is left out is of whole sixteens, that all else stays
+			as aligned as it was) */
+			place = ((uint32_t)(target - data) + 15) & ~15u;
+			end = (uint32_t)(source - data) & ~15u;
+			if (place_count && end > place)
+				unused[unused_count++] = (struct unused){ place, end - place };
+			memset(it + 0xb0, 0, 0x28);
+			put16(it + 0xb0, 1);
+			put32(it + 0xb4, vertices);
+			put16(it + 0xc4, 3);
+			put32(it + 0xc8, lit);
+			put32(it + 0xd8, 0);
+			put32(it + 0xec, vertices * 32 + lit * 8);
+			put32(it + 0xec + 12, pointer);
 		}
 	}
-	/* the header: the vertices' buffers, then the lightmaps' */
+	qsort(unused, unused_count, sizeof(*unused), unused_order);
+	for (index = 1; index < unused_count; index++)
+		if (unused[index].start < unused[index - 1].start + unused[index - 1].size)
+			return fail("a level's vertices are damaged");
+	more = (0x18 + count * 24 + 31) & ~31u;
+	new_size = size - moved_by(unused, unused_count, size);
+	base = address;
+	if (place_count)
+		base = ((BASE + ROOM - new_size - more) & ~31u) + more;
+	if (base - more < BASE || base - more - BASE < used)
 	{
-		uint8_t *header = calloc(1, more);
-		uint32_t seen = 0, lightmaps = get32(data + (structure - address) + 0x104), lightmap;
-		uint32_t first = get32(data + (structure - address) + 0x108);
+		return fail("the map is too large for a Mac: its tags and models take %u MB and a level %u MB, of 23",
+			(unsigned)((used + (1 << 19)) >> 20), (unsigned)((new_size + more + (1 << 19)) >> 20));
+	}
+#define MOVED(pointer) (base + ((pointer) - address) - moved_by(unused, unused_count, (pointer) - address))
+	header = calloc(1, more);
+	if (!header)
+		return fail("out of memory");
+	put32(header, MOVED(structure));
+	put32(header + 4, count);
+	put32(header + 8, count ? base - more + 0x18 : 0);
+	put32(header + 12, count);
+	put32(header + 16, count ? base - more + 0x18 + count * 12 : 0);
+	put32(header + 0x14, 0x73627370);
+	for (lightmap = 0; lightmap < lightmaps; lightmap++)
+	{
+		uint8_t *element = AT(first) + lightmap * 0x20;
+		uint32_t materials = get32(element + 0x14), start = get32(element + 0x18), material;
 
-		if (!header)
-			return fail("out of memory");
-		for (lightmap = 0; lightmap < lightmaps; lightmap++)
+		for (material = 0; material < materials; material++, seen++)
 		{
-			uint8_t *element = data + (first - address) + lightmap * 0x20;
-			uint32_t materials = get32(element + 0x14), start = get32(element + 0x18), material;
+			uint8_t *it = AT(start) + material * 0x100;
+			uint32_t pointer = MOVED(get32(it + 0xec + 12));
 
-			for (material = 0; material < materials; material++, seen++)
-			{
-				uint8_t *it = data + (start - address) + material * 0x100;
-				uint32_t pointer = get32(it + 0xec + 12);
-
-				put32(header + 0x18 + seen * 12 + 4, pointer);
-				put32(header + 0x18 + (count + seen) * 12 + 4, pointer + get32(it + 0xb4) * 32);
-			}
+			put32(header + 0x18 + seen * 12 + 4, pointer);
+			put32(header + 0x18 + (count + seen) * 12 + 4, pointer + get32(it + 0xb4) * 32);
+			put32(it + 0xc0, base - more + 0x18 + seen * 12);
+			put32(it + 0xd4, get32(it + 0xc8) ? base - more + 0x18 + (count + seen) * 12 : 0);
+			if (!place_count)
+				put32(it + 0xec + 12, pointer);
 		}
-		put32(header, structure);
-		put32(header + 4, count);
-		put32(header + 8, count ? address - more + 0x18 : 0);
-		put32(header + 12, count);
-		put32(header + 16, count ? address - more + 0x18 + count * 12 : 0);
-		put32(header + 0x14, 0x73627370);
-		page_write(written, header, more);
-		free(header);
+	}
+	/* (the materials' vertices' own pointers are among the places) */
+	for (index = 0; index < place_count; index++)
+	{
+		uint32_t value;
+
+		if (places[index] > size - 4)
+			continue;
+		value = get32(data + places[index]);
+		if (INSIDE(value, 0) && value)
+			put32(data + places[index], MOVED(value));
 	}
 	/* (the old header is no longer one) */
 	memset(data, 0, 0x18);
-	page_write(written + more, data, size);
+	for (index = 0; index < unused_count; index++)
+	{
+		uint32_t from = unused[index].start + unused[index].size, to = from - moved_by(unused, unused_count, from);
+
+		memmove(data + to, data + from, (index + 1 < unused_count ? unused[index + 1].start : size) - from);
+	}
+	page_write(written, header, more);
+	page_write(written + more, data, new_size);
+	free(header);
+	free(places);
+	free(unused);
 	free(data);
 	put32(reference, written);
-	put32(reference + 4, size + more);
-	put32(reference + 8, address - more);
-	written = (written + size + more + 0x7ff) & ~0x7ffu;
+	put32(reference + 4, new_size + more);
+	put32(reference + 8, base - more);
+	written = (written + new_size + more + 0x7ff) & ~0x7ffu;
 	return 0;
 }
 
@@ -1286,7 +1344,7 @@ EXPORT(convert) int ce_convert(uint32_t map, uint32_t bitmaps, uint32_t sounds, 
 	struct custom_edition_conversion_report conversion;
 	enum cache_file_status status;
 	uint8_t header[CACHE_FILE_HEADER_BYTES];
-	uint32_t version, limit, count, index;
+	uint32_t version, count, index;
 	uint8_t *scenario, *references, *table;
 	int type;
 
@@ -1324,8 +1382,8 @@ EXPORT(convert) int ce_convert(uint32_t map, uint32_t bitmaps, uint32_t sounds, 
 	index = get32(tags + 4) & 0xffff;
 	if (!table || index >= count || get32(table + index * 32 + 0x14) - BASE > used - 0x5b0)
 		return fail("the map has no scenario");
-	limit = report.lowest_structure_bsp_address - BASE;
-	if (models_convert(&report, limit))
+	/* (the levels are moved to where they leave the most room) */
+	if (models_convert(&report, ROOM))
 		return 1;
 	table = tag_table(&count);
 	scenario = tags + (get32(table + index * 32 + 0x14) - BASE);
