@@ -664,6 +664,7 @@ static bool in_front = true;
 static struct agl_context_record *the_context;
 
 static void drawable_set(SDL_Window *window);
+static void opengl_close(void);
 
 /* the menu bar's room given to the window, or taken back (a game of the
 time's way: the bar's height nothing, and its strip in the desktop) */
@@ -718,6 +719,13 @@ static void screen_colors(void)
 its window (port/macos9/src/system.c) */
 void macos9_screen_restore(void)
 {
+	/* (OpenGL and the window go first: they are of the screen's mode) */
+	opengl_close();
+	if (the_window && the_window->handle)
+	{
+		DisposeWindow(the_window->handle);
+		the_window->handle = NULL;
+	}
 	menu_bar_show(true);
 	display_mode_restore();
 	if (dsp.ready)
@@ -844,7 +852,8 @@ void SDL_DestroyWindow(SDL_Window *window)
 	macos9_screen_restore();
 	window->relative = false;
 	SDL_ShowCursor();
-	DisposeWindow(window->handle);
+	if (window->handle)
+		DisposeWindow(window->handle);
 	SDL_DestroyProperties(window->properties);
 	if (the_window == window)
 		the_window = NULL;
@@ -1426,6 +1435,16 @@ static void drawable_set(SDL_Window *window)
 	p_aglSetCurrentContext(the_context);
 }
 
+static void opengl_close(void)
+{
+	if (!the_context)
+		return;
+	p_aglSetCurrentContext(NULL);
+	p_aglSetDrawable(the_context, NULL);
+	p_aglDestroyContext(the_context);
+	the_context = NULL;
+}
+
 bool SDL_GL_SetAttribute(SDL_GLAttr attribute, int value)
 {
 	switch (attribute)
@@ -1475,7 +1494,11 @@ static void memory_find(SDL_Window *window)
 			video / 1024, texture / 1024);
 		if (!accelerated || video <= 0)
 			continue;
-		left = (unsigned long)video > buffers + (4UL << 20) ? (unsigned long)video - buffers : 4UL << 20;
+		/* (a quarter is the driver's: the desktop's own screen, vertices,
+		what falls between textures. Told all of it, ATI's still sent every
+		texture again every frame) */
+		left = (unsigned long)video / 4 * 3;
+		left = left > buffers + (4UL << 20) ? left - buffers : 4UL << 20;
 		if (texture > 0 && (unsigned long)texture < left)
 			left = (unsigned long)texture;
 		if (left > most)
