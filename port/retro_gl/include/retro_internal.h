@@ -163,6 +163,10 @@ int retro_meter_shader(void);
 int retro_meter_prepare(struct retro_vertex *vertices, unsigned long count);
 /* a texture was deleted: its name may be given again (retro_pixel.c) */
 void retro_pixel_texture_gone(RGLuint name);
+/* another texture was bound to the unit in use; and a context that knows
+nothing yet */
+void retro_pixel_bound(RGLuint name);
+void retro_pixel_units_forget(void);
 /* display.old_card_detail, and what "auto" is on this machine (the system's
 part of the port says; 2 all, 1 reduced, 0 low) */
 int retro_detail(void);

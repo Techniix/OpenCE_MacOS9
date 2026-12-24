@@ -807,6 +807,7 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 	if (!entry->texture.name)
 		RGL.rgl_glGenTextures(1, &entry->texture.name);
 	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, entry->texture.name);
+	retro_pixel_bound(entry->texture.name);
 	upload_rgba(rgba, fit_width, fit_height, description->levels > 1, alpha);
 	free(rgba);
 	statistics.uploads++;
@@ -1268,6 +1269,7 @@ unsigned int hud_hires_png_texture(const void *png, unsigned long size, unsigned
 		return 0;
 	RGL.rgl_glGenTextures(1, &name);
 	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, name);
+	retro_pixel_bound(name);
 	upload_rgba(rgba, fit_width, fit_height, TRUE, alpha_kind(rgba, fit_width * fit_height));
 	free(rgba);
 	*levels = 1;
@@ -1318,6 +1320,7 @@ void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long 
 	if (!*name)
 		RGL.rgl_glGenTextures(1, name);
 	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, *name);
+	retro_pixel_bound(*name);
 	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG_FILTER, RGL_LINEAR);
 	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN_FILTER, RGL_LINEAR);
 	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_S, RGL_CLAMP);

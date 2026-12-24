@@ -86,6 +86,7 @@ static int output_rate = 44100;
 #define RESAMPLER_KAISER_BETA 6.5
 #define RESAMPLER_MAXIMUM_STRETCH 2
 #define RESAMPLER_HISTORY 128
+#define LIMITER_CEILING 0.891f /* -1 dBFS */
 #if defined(__GNUC__) || defined(__clang__)
 #define RESAMPLER_ALIGNED __attribute__((aligned(16)))
 #else
@@ -265,22 +266,37 @@ static const int ima_step_table[89] =
 	32767,
 };
 
-static int ima_expand(int nibble, int *predictor, int *index)
-{
-	int step = ima_step_table[*index];
-	int difference = step >> 3;
+/* what each nibble does at each step index: the difference it is, and the
+index after it */
+static struct { int difference, index; } ima_table[89][16];
 
-	if (nibble & 1) difference += step >> 2;
-	if (nibble & 2) difference += step >> 1;
-	if (nibble & 4) difference += step;
-	if (nibble & 8) difference = -difference;
-	*predictor += difference;
-	if (*predictor > 32767) *predictor = 32767;
-	if (*predictor < -32768) *predictor = -32768;
-	*index += ima_index_table[nibble];
-	if (*index < 0) *index = 0;
-	if (*index > 88) *index = 88;
-	return *predictor;
+static void ima_table_make(void)
+{
+	int index, nibble;
+
+	for (index = 0; index < 89; index++)
+	{
+		for (nibble = 0; nibble < 16; nibble++)
+		{
+			int step = ima_step_table[index], difference = step >> 3, next = index + ima_index_table[nibble];
+
+			if (nibble & 1) difference += step >> 2;
+			if (nibble & 2) difference += step >> 1;
+			if (nibble & 4) difference += step;
+			ima_table[index][nibble].index = next < 0 ? 0 : next > 88 ? 88 : next;
+			ima_table[index][nibble].difference = nibble & 8 ? -difference : difference;
+		}
+	}
+}
+
+static inline int ima_expand(int nibble, int *predictor, int *index)
+{
+	int value = *predictor + ima_table[*index][nibble].difference;
+
+	if (value > 32767) value = 32767;
+	if (value < -32768) value = -32768;
+	*index = ima_table[*index][nibble].index;
+	return *predictor = value;
 }
 
 /* Xbox ADPCM: per block, a 4-byte header per channel (first sample, step
@@ -303,6 +319,8 @@ static short *decode_adpcm(const unsigned char *source, unsigned long size, unsi
 		*frame_count = 0;
 		return NULL;
 	}
+	if (!ima_table[0][0].difference && !ima_table[88][15].difference)
+		ima_table_make();
 	for (block = 0; block < blocks; block++)
 	{
 		const unsigned char *data = source + block * block_bytes;
@@ -867,6 +885,246 @@ static BOOL voice_has_frames(struct sdl_stream *stream)
 
 /* ---------- mixing */
 
+#ifdef macintosh
+/* mixes one voice into output, for a slow processor: with whole numbers,
+between neighbouring samples (audio.resampler "linear"), in stereo and
+without the reverb's send. Some twenty instructions a frame, a sixth of
+mix_voice's. The output is in 1/4096 of a sample */
+enum { PLAIN_GAIN_BITS = 12, PLAIN_RUN = 64 };
+
+static void mix_voice_plain(struct sdl_stream *stream, int *output, unsigned long frames)
+{
+	float target_left, target_right, target_room, target_lowpass, room_lowpass, unit = (float)(1 << (PLAIN_GAIN_BITS + 8));
+	unsigned long step, phase, done = 0, stride = stream->channels, second = stride - 1;
+	BOOL positioned = stream->channels == 2 && stream->stereo_positioned;
+	/* (the samples the output is between, and the low pass's states) */
+	int from[2], to[2], state[2], left, right, ramp_left, ramp_right, lowpass, channel;
+
+	if (stream->paused || !stream->packet_count || !stream->sample_rate)
+		return;
+	step = (unsigned long)((double)(stream->frequency ? stream->frequency : stream->sample_rate) * 65536.0 / OUTPUT_RATE);
+	/* (a voice that ran dry starts over once it has frames again: mix_voice) */
+	if (stream->silence > 1)
+	{
+		if (!voice_has_frames(stream))
+			return;
+		resampler_reset(stream);
+		stream->gains_valid = FALSE;
+	}
+	voice_gains(stream, &target_left, &target_right, &target_room, &target_lowpass, &room_lowpass);
+	if (!stream->gains_valid)
+	{
+		stream->current_left = target_left;
+		stream->current_right = target_right;
+		stream->direct_lowpass[0] = stream->direct_lowpass[1] = 0.0f;
+		stream->gains_valid = TRUE;
+	}
+	left = (int)(stream->current_left * unit);
+	right = (int)(stream->current_right * unit);
+	ramp_left = (int)((target_left - stream->current_left) * unit / (float)frames);
+	ramp_right = (int)((target_right - stream->current_right) * unit / (float)frames);
+	lowpass = (int)(target_lowpass * 16384.0f);
+	phase = (unsigned long)(stream->phase * 65536.0);
+	for (channel = 0; channel < 2; channel++)
+	{
+		from[channel] = (int)stream->history[channel][0];
+		to[channel] = (int)stream->history[channel][1];
+		state[channel] = (int)stream->direct_lowpass[channel];
+	}
+	while (done < frames)
+	{
+		struct voice_packet *packet;
+		const short *at;
+		unsigned long run, limit;
+
+		/* on to the next sample, or several: at a packet's end the next
+		packet's, and after the last nothing */
+		while (phase >= 0x10000)
+		{
+			phase -= 0x10000;
+			from[0] = to[0];
+			from[1] = to[1];
+			if (voice_has_frames(stream))
+			{
+				packet = &stream->packets[stream->packet_head];
+				while (packet->finished)
+					packet = packet + 1 == stream->packets + MAXIMUM_STREAM_PACKETS ? stream->packets : packet + 1;
+				at = packet->samples + stream->cursor++ * stride;
+				to[0] = at[0];
+				to[1] = at[second];
+			}
+			else
+			{
+				to[0] = to[1] = 0;
+				if (++stream->silence > 1)
+					break;
+			}
+		}
+		if (stream->silence > 1)
+			break;
+		/* then as many as lie within one packet, without looking for it
+		at each */
+		run = 1;
+		packet = NULL;
+		if (voice_has_frames(stream))
+		{
+			packet = &stream->packets[stream->packet_head];
+			while (packet->finished)
+				packet = packet + 1 == stream->packets + MAXIMUM_STREAM_PACKETS ? stream->packets : packet + 1;
+			limit = packet->frames - stream->cursor;
+			if (limit > 0x7fff)
+				limit = 0x7fff;
+			/* (the last output frame of the run may reach sample `limit`, no
+			further) */
+			run = ((limit << 16) - phase + step - 1) / (step ? step : 1);
+			if (run > PLAIN_RUN)
+				run = PLAIN_RUN;
+			if (run > frames - done)
+				run = frames - done;
+			if (run < 1)
+				run = 1;
+		}
+		{
+			const short *next = packet ? packet->samples + stream->cursor * stride : NULL;
+			int gain_left = left >> 8, gain_right = right >> 8, *out = output + done * 2;
+			unsigned long count;
+
+			if (!left && !right && !ramp_left && !ramp_right)
+			{
+				/* (out of earshot: it only moves on) */
+				unsigned long moved = (phase + step * (run - 1)) >> 16;
+
+				/* (the last frame's step is left to the loop above) */
+				phase = ((phase + step * (run - 1)) & 0xffff) + step;
+				if (moved && next)
+				{
+					from[0] = moved > 1 ? next[(moved - 2) * stride] : to[0];
+					from[1] = moved > 1 ? next[(moved - 2) * stride + second] : to[1];
+					to[0] = next[(moved - 1) * stride];
+					to[1] = next[(moved - 1) * stride + second];
+					stream->cursor += moved;
+				}
+			}
+			else if (stride == 1 && !lowpass)
+			{
+				int a = from[0], b = to[0];
+
+				for (count = run; count; count--, out += 2)
+				{
+					int sample = a + ((int)((b - a) * (int)(phase >> 2)) >> 14);
+
+					out[0] += sample * gain_left;
+					out[1] += sample * gain_right;
+					phase += step;
+					if (count > 1)
+						while (phase >= 0x10000)
+						{
+							phase -= 0x10000;
+							a = b;
+							b = *next++;
+							stream->cursor++;
+						}
+				}
+				from[0] = from[1] = a;
+				to[0] = to[1] = b;
+			}
+			else
+			{
+				for (count = run; count; count--, out += 2)
+				{
+					int one = from[0] + ((int)((to[0] - from[0]) * (int)(phase >> 2)) >> 14);
+					int other = from[1] + ((int)((to[1] - from[1]) * (int)(phase >> 2)) >> 14);
+
+					if (lowpass)
+					{
+						state[0] = one + (((state[0] - one) * lowpass) >> 14);
+						state[1] = other + (((state[1] - other) * lowpass) >> 14);
+						one = state[0];
+						other = state[1];
+					}
+					if (positioned)
+					{
+						/* (mix_voice's: the middle panned, the difference as
+						wide as the far ear's gain) */
+						int middle = (one + other) >> 1, side = (one - other) >> 1;
+						int far_gain = gain_left < gain_right ? gain_left : gain_right;
+
+						out[0] += middle * gain_left + side * far_gain;
+						out[1] += middle * gain_right - side * far_gain;
+					}
+					else
+					{
+						out[0] += one * gain_left;
+						out[1] += other * gain_right;
+					}
+					phase += step;
+					if (count > 1)
+						while (phase >= 0x10000)
+						{
+							phase -= 0x10000;
+							from[0] = to[0];
+							from[1] = to[1];
+							to[0] = next[0];
+							to[1] = next[second];
+							next += stride;
+							stream->cursor++;
+						}
+				}
+			}
+		}
+		left += ramp_left * (int)run;
+		right += ramp_right * (int)run;
+		done += run;
+	}
+	stream->phase = (double)phase / 65536.0;
+	for (channel = 0; channel < 2; channel++)
+	{
+		stream->history[channel][0] = (float)from[channel];
+		stream->history[channel][1] = (float)to[channel];
+		stream->direct_lowpass[channel] = (float)state[channel];
+	}
+	stream->current_left = target_left;
+	stream->current_right = target_right;
+}
+
+/* the voices' sum as the output's floats, brought down where it is louder
+than the limiter's ceiling: at once over a run, and back slowly */
+static void plain_finish(const int *sum, float *output, unsigned long frames)
+{
+	static float gain = 1.0f;
+	const float unit = 1.0f / (32768.0f * (1 << PLAIN_GAIN_BITS));
+	unsigned long done, frame;
+
+	for (done = 0; done < frames; done += PLAIN_RUN)
+	{
+		unsigned long run = frames - done < PLAIN_RUN ? frames - done : PLAIN_RUN;
+		const int *in = sum + done * 2;
+		float *out = output + done * 2, peak, wanted, change;
+		int most = 0;
+
+		for (frame = 0; frame < run * 2; frame++)
+		{
+			int size = in[frame] < 0 ? -in[frame] : in[frame];
+
+			if (size > most)
+				most = size;
+		}
+		peak = (float)most * unit;
+		wanted = gain + (1.0f - gain) * 0.02f;
+		if (peak * wanted > LIMITER_CEILING)
+			wanted = LIMITER_CEILING / peak;
+		change = (wanted - gain) * unit / (float)run;
+		peak = gain * unit;
+		for (frame = 0; frame < run; frame++, in += 2, out += 2, peak += change)
+		{
+			out[0] = (float)in[0] * peak;
+			out[1] = (float)in[1] * peak;
+		}
+		gain = wanted;
+	}
+}
+#endif
+
 /* mixes one voice into output (frames of output_channels floats), and into
 the reverb's send (frames of mono) */
 static void mix_voice(struct sdl_stream *stream, float *output, float *send, unsigned long frames)
@@ -1418,7 +1676,6 @@ before each peak: the smallest gain the frames ahead need, averaged over the
 last LIMITER_LOOKAHEAD frames, is never more than a peak needs when it plays.
 The gain comes back up over LIMITER_RELEASE_SECONDS. */
 
-#define LIMITER_CEILING 0.891f /* -1 dBFS */
 #define LIMITER_LOOKAHEAD 64
 #define LIMITER_RELEASE_SECONDS 0.1f
 
@@ -1503,6 +1760,21 @@ static void mix(float *output, unsigned long frames)
 	BOOL enabled = reverb_enabled, changed = FALSE;
 	unsigned long serial = 0;
 
+#ifdef macintosh
+	if (!enabled && reverb.silent && resampler_mode == RESAMPLER_LINEAR && output_channels == 2)
+	{
+		static int sum[MIX_CHUNK_FRAMES * 2];
+
+		memset(sum, 0, frames * sizeof(*sum) * 2);
+		pthread_mutex_lock(&mixer_lock);
+		for (stream = streams; stream; stream = stream->next)
+			mix_voice_plain(stream, sum, frames);
+		pthread_mutex_unlock(&mixer_lock);
+		plain_finish(sum, output, frames);
+		voice_audio_mix(output, frames);
+		return;
+	}
+#endif
 	memset(output, 0, frames * output_channels * sizeof(float));
 	memset(reverb.send, 0, frames * sizeof(float));
 	pthread_mutex_lock(&mixer_lock);

@@ -586,10 +586,70 @@ static RGLint wrap_mode(DWORD address)
 	}
 }
 
+/* what each unit was last told: most draws ask for what the last one did, and
+a driver works for every call it gets */
+static struct
+{
+	RGLuint bound;
+	signed char enabled;
+	RGLint environment[10];
+} units[4];
+static int unit_selected = -1;
+
+void retro_pixel_units_forget(void)
+{
+	memset(units, 0xff, sizeof(units));
+	unit_selected = -1;
+}
+
+/* (a texture was bound to the selected unit by another) */
+void retro_pixel_bound(RGLuint name)
+{
+	if (unit_selected >= 0)
+		units[unit_selected].bound = name;
+}
+
 static void unit_select(int unit)
 {
+	if (unit == unit_selected)
+		return;
+	unit_selected = unit;
 	if (RGL.rgl_glActiveTextureARB)
 		RGL.rgl_glActiveTextureARB(RGL_TEXTURE0 + unit);
+}
+
+/* (of the unit selected) */
+static void unit_enable(int enabled)
+{
+	if (units[unit_selected].enabled == enabled)
+		return;
+	units[unit_selected].enabled = (signed char)enabled;
+	if (enabled)
+		RGL.rgl_glEnable(RGL_TEXTURE_2D);
+	else
+		RGL.rgl_glDisable(RGL_TEXTURE_2D);
+}
+
+static void unit_bind(RGLuint name)
+{
+	if (units[unit_selected].bound == name)
+		return;
+	units[unit_selected].bound = name;
+	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, name);
+}
+
+static void unit_environment(RGLenum name, RGLint value)
+{
+	static const RGLenum names[10] = { RGL_TEXTURE_ENV_MODE, RGL_COMBINE_RGB, RGL_SOURCE0_RGB, RGL_OPERAND0_RGB,
+		RGL_SOURCE1_RGB, RGL_RGB_SCALE, RGL_COMBINE_ALPHA, RGL_SOURCE0_ALPHA, RGL_OPERAND0_ALPHA, RGL_SOURCE1_ALPHA };
+	int index;
+
+	for (index = 0; names[index] != name; index++)
+		;
+	if (units[unit_selected].environment[index] == value)
+		return;
+	units[unit_selected].environment[index] = value;
+	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, name, value);
 }
 
 /* a unit's multiplication: of the parts the shader multiplies, by 1 or 2 */
@@ -598,36 +658,36 @@ static void unit_multiply(int unit, int parts, int scale)
 	unit_select(unit);
 	if (!retro_gl_capabilities.env_combine || (parts == (_part_color | _part_alpha) && scale == 1))
 	{
-		RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_MODULATE);
+		unit_environment(RGL_TEXTURE_ENV_MODE, RGL_MODULATE);
 		return;
 	}
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_COMBINE);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_RGB, parts & _part_color ? RGL_MODULATE : RGL_REPLACE);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_RGB, parts & _part_color ? RGL_TEXTURE : RGL_PREVIOUS);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_RGB, parts & _part_color_by_alpha ? RGL_SRC_ALPHA : RGL_SRC_COLOR);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_RGB, RGL_PREVIOUS);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_RGB_SCALE, scale);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_ALPHA, parts & _part_alpha ? RGL_MODULATE : RGL_REPLACE);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_ALPHA, parts & _part_alpha ? RGL_TEXTURE : RGL_PREVIOUS);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_ALPHA,
+	unit_environment(RGL_TEXTURE_ENV_MODE, RGL_COMBINE);
+	unit_environment(RGL_COMBINE_RGB, parts & _part_color ? RGL_MODULATE : RGL_REPLACE);
+	unit_environment(RGL_SOURCE0_RGB, parts & _part_color ? RGL_TEXTURE : RGL_PREVIOUS);
+	unit_environment(RGL_OPERAND0_RGB, parts & _part_color_by_alpha ? RGL_SRC_ALPHA : RGL_SRC_COLOR);
+	unit_environment(RGL_SOURCE1_RGB, RGL_PREVIOUS);
+	unit_environment(RGL_RGB_SCALE, scale);
+	unit_environment(RGL_COMBINE_ALPHA, parts & _part_alpha ? RGL_MODULATE : RGL_REPLACE);
+	unit_environment(RGL_SOURCE0_ALPHA, parts & _part_alpha ? RGL_TEXTURE : RGL_PREVIOUS);
+	unit_environment(RGL_OPERAND0_ALPHA,
 		parts & _part_alpha_inverse ? RGL_ONE_MINUS_SRC_ALPHA : RGL_SRC_ALPHA);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
+	unit_environment(RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
 }
 
 /* a unit's addition, the alpha multiplied: what GL_ADD is, spelled out, as
 ATI's driver for Mac OS 9 draws GL_ADD's alpha wrong on the second unit */
 static void unit_add(int parts)
 {
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_COMBINE);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_RGB, RGL_ADD);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_RGB, RGL_TEXTURE);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_RGB, RGL_SRC_COLOR);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_RGB, RGL_PREVIOUS);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_RGB_SCALE, 1);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_COMBINE_ALPHA, parts & _part_alpha ? RGL_MODULATE : RGL_REPLACE);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE0_ALPHA, parts & _part_alpha ? RGL_TEXTURE : RGL_PREVIOUS);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_OPERAND0_ALPHA, RGL_SRC_ALPHA);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
+	unit_environment(RGL_TEXTURE_ENV_MODE, RGL_COMBINE);
+	unit_environment(RGL_COMBINE_RGB, RGL_ADD);
+	unit_environment(RGL_SOURCE0_RGB, RGL_TEXTURE);
+	unit_environment(RGL_OPERAND0_RGB, RGL_SRC_COLOR);
+	unit_environment(RGL_SOURCE1_RGB, RGL_PREVIOUS);
+	unit_environment(RGL_RGB_SCALE, 1);
+	unit_environment(RGL_COMBINE_ALPHA, parts & _part_alpha ? RGL_MODULATE : RGL_REPLACE);
+	unit_environment(RGL_SOURCE0_ALPHA, parts & _part_alpha ? RGL_TEXTURE : RGL_PREVIOUS);
+	unit_environment(RGL_OPERAND0_ALPHA, RGL_SRC_ALPHA);
+	unit_environment(RGL_SOURCE1_ALPHA, RGL_PREVIOUS);
 }
 
 /* how much brighter the shader is with its textures at half than its white
@@ -667,11 +727,16 @@ static struct texture_told
 
 void retro_pixel_texture_gone(RGLuint name)
 {
+	int unit;
+
+	for (unit = 0; unit < 4; unit++)
+		if (units[unit].bound == name)
+			units[unit].bound = (RGLuint)-1;
 	if (name < sizeof(told) / sizeof(told[0]))
 		memset(&told[name], 0, sizeof(told[name]));
 }
 
-static void unit_texture(int unit, int stage, const struct retro_texture *texture, RGLint environment)
+static void unit_texture(int unit, int stage, const struct retro_texture *texture)
 {
 	const DWORD *state = D3D__TextureState[stage];
 	BOOL linear = state[D3DTSS_MAGFILTER] != D3DTEXF_POINT;
@@ -685,8 +750,8 @@ static void unit_texture(int unit, int stage, const struct retro_texture *textur
 	struct texture_told *last;
 
 	unit_select(unit);
-	RGL.rgl_glEnable(RGL_TEXTURE_2D);
-	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, texture->name);
+	unit_enable(TRUE);
+	unit_bind(texture->name);
 	last = texture->name < sizeof(told) / sizeof(told[0]) ? &told[texture->name] : NULL;
 	if (!last || last->magnify != magnify)
 		RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG_FILTER, magnify);
@@ -703,7 +768,6 @@ static void unit_texture(int unit, int stage, const struct retro_texture *textur
 		last->wrap_s = wrap_s;
 		last->wrap_t = wrap_t;
 	}
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, environment);
 }
 
 /* what the units can do for a shader (stage_kind, shader_scale) is asked a dozen
@@ -1059,7 +1123,7 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 {
 	unsigned long registers = shader_registers();
 	struct judgement *judged;
-	int stage, unit = 0, pass, scaled_unit = -1, kept = 0, place, targets = 0, others = 0;
+	int stage, unit = 0, pass, scaled_unit = -1, kept = 0, place, targets = 0, others = 0, multiplied = 0, scale = 1;
 	unsigned long scaled_stages = 0;
 
 	shader_log(registers);
@@ -1114,16 +1178,18 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 					return FALSE;
 				continue;
 			}
-			unit_texture(unit, stage, &texture, pass == _stage_add ? RGL_ADD : RGL_MODULATE);
+			unit_texture(unit, stage, &texture);
 			if (pass == _stage_add && retro_gl_capabilities.env_combine)
 				unit_add(judged->parts[stage]);
+			else if (pass == _stage_add)
+				unit_environment(RGL_TEXTURE_ENV_MODE, RGL_ADD);
 			memcpy(vertex_textures[stage], judged->textures[stage], sizeof(vertex_textures[stage]));
 			setup->unit_stage[unit] = stage;
 			setup->texture_scale[unit][0] = texture.coordinate_scale[0];
 			setup->texture_scale[unit][1] = texture.coordinate_scale[1];
 			if (pass == _stage_modulate)
 			{
-				unit_multiply(unit, judged->parts[stage], 1);
+				multiplied = unit + 1;
 				if (judged->parts[stage] & _part_color)
 				{
 					scaled_stages |= 1UL << stage;
@@ -1135,17 +1201,14 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 	}
 	setup->units = unit;
 	if (scaled_unit >= 0 && retro_gl_capabilities.env_combine)
-	{
-		int scale = scale_find(judged, first_vertex, scaled_stages);
-
-		if (scale > 1)
-			unit_multiply(scaled_unit, judged->parts[setup->unit_stage[scaled_unit]], scale);
-	}
+		scale = scale_find(judged, first_vertex, scaled_stages);
+	for (stage = 0; stage < multiplied; stage++)
+		unit_multiply(stage, judged->parts[setup->unit_stage[stage]], stage == scaled_unit ? scale : 1);
 	/* (the units the draw leaves out, off) */
 	for (stage = unit; stage < retro_gl_capabilities.texture_units; stage++)
 	{
 		unit_select(stage);
-		RGL.rgl_glDisable(RGL_TEXTURE_2D);
+		unit_enable(FALSE);
 	}
 	unit_select(0);
 	setup->diffuse = TRUE;
@@ -1171,10 +1234,10 @@ void retro_pixel_bind_plain(RGLuint name)
 	for (unit = 1; unit < retro_gl_capabilities.texture_units; unit++)
 	{
 		unit_select(unit);
-		RGL.rgl_glDisable(RGL_TEXTURE_2D);
+		unit_enable(FALSE);
 	}
 	unit_select(0);
-	RGL.rgl_glEnable(RGL_TEXTURE_2D);
-	RGL.rgl_glBindTexture(RGL_TEXTURE_2D, name);
-	RGL.rgl_glTexEnvi(RGL_TEXTURE_ENV, RGL_TEXTURE_ENV_MODE, RGL_MODULATE);
+	unit_enable(TRUE);
+	unit_bind(name);
+	unit_environment(RGL_TEXTURE_ENV_MODE, RGL_MODULATE);
 }

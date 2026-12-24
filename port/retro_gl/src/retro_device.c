@@ -120,6 +120,27 @@ static struct
 	unsigned long frames;
 } statistics;
 
+/* the render states as OpenGL was last told of them (raster_state_apply);
+whoever changes them otherwise makes them unknown */
+#define RASTER_STATES 24
+static struct
+{
+	BOOL known;
+	DWORD state[RASTER_STATES];
+	D3DVIEWPORT8 viewport;
+} raster;
+
+/* the arrays as OpenGL was last told of them: they are always the device's
+vertices, and most draws use them as the last one did */
+static struct
+{
+	BOOL known;
+	const struct retro_vertex *vertices;
+	int color;
+	/* the stage and how many numbers of it; -2 off */
+	short coordinates[4][2];
+} arrays;
+
 float retro_dword_to_float(DWORD value)
 {
 	union { DWORD d; float f; } u;
@@ -489,6 +510,9 @@ static void gl_initialize(void)
 		platform_log("Direct3D: this OpenGL lacks what the renderer needs; nothing is displayed");
 		return;
 	}
+	retro_pixel_units_forget();
+	raster.known = FALSE;
+	arrays.known = FALSE;
 	RGL.rgl_glMatrixMode(RGL_PROJECTION);
 	RGL.rgl_glLoadIdentity();
 	RGL.rgl_glMatrixMode(RGL_MODELVIEW);
@@ -1028,6 +1052,30 @@ static void raster_state_apply(void)
 	BOOL depth_test = has_depth && rs[D3DRS_ZENABLE];
 	RGLint viewport[4];
 
+	/* (nothing that is told here has changed since the last draw: so for two
+	in three) */
+	{
+		static const unsigned short states[] = { D3DRS_COLORWRITEENABLE, D3DRS_ZENABLE, D3DRS_ZFUNC, D3DRS_ZWRITEENABLE,
+			D3DRS_STENCILENABLE, D3DRS_STENCILFUNC, D3DRS_STENCILREF, D3DRS_STENCILMASK, D3DRS_STENCILFAIL,
+			D3DRS_STENCILZFAIL, D3DRS_STENCILPASS, D3DRS_STENCILWRITEMASK, D3DRS_ALPHABLENDENABLE, D3DRS_SRCBLEND,
+			D3DRS_DESTBLEND, D3DRS_ALPHATESTENABLE, D3DRS_ALPHAFUNC, D3DRS_ALPHAREF, D3DRS_CULLMODE, D3DRS_FRONTFACE,
+			D3DRS_SOLIDOFFSETENABLE, D3DRS_POLYGONOFFSETZSLOPESCALE, D3DRS_POLYGONOFFSETZOFFSET };
+		DWORD now[RASTER_STATES];
+		int index;
+
+		for (index = 0; index < (int)(sizeof(states) / sizeof(states[0])); index++)
+			now[index] = rs[states[index]];
+		now[index++] = (DWORD)has_depth << 1 |
+			(D3D__TextureState[0][D3DTSS_ALPHAKILL] == D3DTALPHAKILL_ENABLE && (rs[D3DRS_PSTEXTUREMODES] & 0x1f));
+		if (raster.known && !memcmp(raster.state, now, (size_t)index * sizeof(*now)) &&
+			!memcmp(&raster.viewport, &device.viewport, sizeof(device.viewport)))
+		{
+			return;
+		}
+		memcpy(raster.state, now, (size_t)index * sizeof(*now));
+		raster.viewport = device.viewport;
+		raster.known = TRUE;
+	}
 	screen_rectangle((long)device.viewport.X, (long)device.viewport.Y, (long)device.viewport.Width,
 		(long)device.viewport.Height, viewport);
 	RGL.rgl_glViewport(viewport[0], viewport[1], viewport[2], viewport[3]);
@@ -1282,6 +1330,109 @@ static void vertices_run(const struct retro_vertex_program *program, const struc
 	}
 }
 
+static void color_array(int enabled)
+{
+	if (arrays.color == enabled)
+		return;
+	arrays.color = enabled;
+	if (enabled)
+		RGL.rgl_glEnableClientState(RGL_COLOR_ARRAY);
+	else
+		RGL.rgl_glDisableClientState(RGL_COLOR_ARRAY);
+}
+
+static void coordinates_array(int unit, int stage, int size, const struct retro_vertex *vertices)
+{
+	short *told = arrays.coordinates[unit];
+
+	if (told[0] == stage && told[1] == size)
+		return;
+	if (RGL.rgl_glClientActiveTextureARB)
+		RGL.rgl_glClientActiveTextureARB(RGL_TEXTURE0 + unit);
+	if (stage < 0)
+	{
+		RGL.rgl_glDisableClientState(RGL_TEXTURE_COORD_ARRAY);
+	}
+	else
+	{
+		if (told[0] < 0)
+			RGL.rgl_glEnableClientState(RGL_TEXTURE_COORD_ARRAY);
+		RGL.rgl_glTexCoordPointer(size, RGL_FLOAT, sizeof(*vertices), vertices->texture[stage]);
+	}
+	told[0] = (short)stage;
+	told[1] = (short)size;
+}
+
+/* every vertex is beyond one side of the picture: nothing of the draw is seen,
+and the driver would only find it out one triangle at a time. (What is seen
+says so after a few vertices) */
+static BOOL vertices_beyond(const struct retro_vertex *vertices, unsigned long count)
+{
+	unsigned int beyond = 0x3f;
+	unsigned long vertex;
+
+	for (vertex = 0; vertex < count && beyond; vertex++)
+	{
+		const float *at = vertices[vertex].position;
+		float w = at[3];
+
+		if (at[0] >= -w) beyond &= ~1u;
+		if (at[0] <= w) beyond &= ~2u;
+		if (at[1] >= -w) beyond &= ~4u;
+		if (at[1] <= w) beyond &= ~8u;
+		if (at[2] >= -w) beyond &= ~16u;
+		if (at[2] <= w) beyond &= ~32u;
+	}
+	return beyond != 0;
+}
+
+/* a draw's first vertex, whose colors judge what the units do. It takes the
+plain way through the program, some ten thousand instructions, for an answer that is
+nearly always the last frame's: so the same draw of the frames before (its
+vertices, and which of those that use them it is) answers for a while */
+static void first_vertex_find(const struct retro_vertex_program *program, const struct retro_vertex_state *state,
+	const struct retro_pipeline_draw *draw, unsigned long vertex_count, struct retro_vertex *out)
+{
+	enum { COUNT = 1024, FRAMES = 8 };
+	static struct { unsigned long hash, frame; unsigned char diffuse[4], specular[4]; float fog; } kept[COUNT];
+	static struct { unsigned long hash, frame, times; } used[COUNT];
+	unsigned long hash = 2166136261UL, at;
+
+	if (!draw->bases[0] || !program->element_count)
+	{
+		vertices_run(program, state, draw, 1, out);
+		return;
+	}
+	hash = (hash ^ (unsigned long)draw->bases[0]) * 16777619UL;
+	hash = (hash ^ program->id) * 16777619UL;
+	hash = (hash ^ vertex_count) * 16777619UL;
+	hash = (hash ^ (draw->list ? draw->list[0] : 0)) * 16777619UL;
+	hash = (hash ^ retro_pixel_hash()) * 16777619UL;
+	at = (hash ^ hash >> 16) % COUNT;
+	if (used[at].hash != hash || used[at].frame != device.frame)
+	{
+		used[at].hash = hash;
+		used[at].frame = device.frame;
+		used[at].times = 0;
+	}
+	hash = (hash ^ ++used[at].times) * 16777619UL;
+	at = (hash ^ hash >> 16) % COUNT;
+	if (kept[at].hash != hash || device.frame - kept[at].frame >= FRAMES)
+	{
+		vertices_run(program, state, draw, 1, out);
+		kept[at].hash = hash;
+		/* (not all of them asked again in the same frame) */
+		kept[at].frame = device.frame - hash % (FRAMES / 2);
+		memcpy(kept[at].diffuse, out->diffuse, 4);
+		memcpy(kept[at].specular, out->specular, 4);
+		kept[at].fog = out->fog;
+		return;
+	}
+	memcpy(out->diffuse, kept[at].diffuse, 4);
+	memcpy(out->specular, kept[at].specular, 4);
+	out->fog = kept[at].fog;
+}
+
 /* draws the program's vertices (or, without one, those in device.vertices
 already): by indices (into them), or all of them in order */
 static void vertices_draw(const struct retro_vertex_program *program, const struct retro_pipeline_draw *draw,
@@ -1303,7 +1454,7 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 	{
 		/* (the first vertex judges what the units do) */
 		vertex_state(&state);
-		vertices_run(program, &state, draw, 1, vertices);
+		first_vertex_find(program, &state, draw, vertex_count, vertices);
 	}
 	meter = program && !device.fixed_function && retro_meter_shader();
 	if (meter)
@@ -1342,31 +1493,42 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 	statistics.vertex_time += prepared - started;
 	if (trace_frame())
 		trace_draw(indices ? "indexed" : "draw", type, indices ? index_count : vertex_count, &setup, vertices);
-	RGL.rgl_glVertexPointer(4, RGL_FLOAT, sizeof(*vertices), vertices->position);
+	if (vertices_beyond(vertices, vertex_count))
+	{
+		statistics.skipped++;
+		return;
+	}
+	if (!arrays.known || arrays.vertices != vertices)
+	{
+		memset(&arrays, 0, sizeof(arrays));
+		arrays.known = TRUE;
+		arrays.vertices = vertices;
+		arrays.color = -1;
+		memset(arrays.coordinates, -1, sizeof(arrays.coordinates));
+		RGL.rgl_glVertexPointer(4, RGL_FLOAT, sizeof(*vertices), vertices->position);
+		RGL.rgl_glColorPointer(4, RGL_UNSIGNED_BYTE, sizeof(*vertices), vertices->diffuse);
+	}
 	if (result && result->color_uniform)
 	{
-		RGL.rgl_glDisableClientState(RGL_COLOR_ARRAY);
+		color_array(FALSE);
 		RGL.rgl_glColor4ub(result->color[0], result->color[1], result->color[2], result->color[3]);
 	}
 	else if (setup.diffuse)
 	{
-		RGL.rgl_glEnableClientState(RGL_COLOR_ARRAY);
-		RGL.rgl_glColorPointer(4, RGL_UNSIGNED_BYTE, sizeof(*vertices), vertices->diffuse);
+		color_array(TRUE);
 	}
 	else
 	{
-		RGL.rgl_glDisableClientState(RGL_COLOR_ARRAY);
+		color_array(FALSE);
 		RGL.rgl_glColor4ub(255, 255, 255, 255);
 	}
 	for (unit = 0; unit < retro_gl_capabilities.texture_units; unit++)
 	{
-		int stage = setup.unit_stage[unit];
+		int stage = setup.unit_stage[unit], size;
 
-		if (RGL.rgl_glClientActiveTextureARB)
-			RGL.rgl_glClientActiveTextureARB(RGL_TEXTURE0 + unit);
 		if (stage < 0)
 		{
-			RGL.rgl_glDisableClientState(RGL_TEXTURE_COORD_ARRAY);
+			coordinates_array(unit, -2, 0, vertices);
 			continue;
 		}
 		/* (a linear texture's coordinates are in texels: scaled in place,
@@ -1381,12 +1543,9 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 				vertices[vertex].texture[stage][1] *= setup.texture_scale[unit][1];
 			}
 		}
-		RGL.rgl_glEnableClientState(RGL_TEXTURE_COORD_ARRAY);
-		RGL.rgl_glTexCoordPointer(result ? result->texture_size[stage] : 4, RGL_FLOAT, sizeof(*vertices),
-			vertices->texture[stage]);
+		size = result ? result->texture_size[stage] : 4;
+		coordinates_array(unit, stage, size, vertices);
 	}
-	if (RGL.rgl_glClientActiveTextureARB)
-		RGL.rgl_glClientActiveTextureARB(RGL_TEXTURE0);
 	if (indices)
 		RGL.rgl_glDrawElements(primitive_mode(type), (RGLsizei)index_count, RGL_UNSIGNED_SHORT, indices);
 	else
@@ -1635,6 +1794,7 @@ void WINAPI D3DDevice_Clear(DWORD count, CONST D3DRECT *rectangles, DWORD flags,
 	if (!drawing_to_screen())
 		return;
 	retro_color_to_floats(color, rgba);
+	raster.known = FALSE;
 	if (flags & D3DCLEAR_TARGET)
 	{
 		RGL.rgl_glColorMask((flags & D3DCLEAR_TARGET_R) != 0, (flags & D3DCLEAR_TARGET_G) != 0,
@@ -1719,6 +1879,7 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 		/* (the window's letterbox bars, black, before the next frame draws
 		inside them) */
 		screen_area_update();
+		raster.known = FALSE;
 		RGL.rgl_glDisable(RGL_SCISSOR_TEST);
 		RGL.rgl_glColorMask(RGL_TRUE, RGL_TRUE, RGL_TRUE, RGL_TRUE);
 		RGL.rgl_glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
