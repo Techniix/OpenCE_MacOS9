@@ -63,13 +63,15 @@ def vector(packed):
     return numpy.stack([(parts[0] + 1) / 2047, (parts[1] + 1) / 2047, (parts[2] + 1) / 1023], axis=1).astype("<f4")
 
 
-def model_vertices(raw):
+def model_vertices(raw, nodes):
     rows = numpy.frombuffer(raw, dtype=[("p", "<f4", 3), ("n", "<u4", 3), ("t", "<i2", 2), ("b", "u1", 2), ("w", "<i2")])
     out = numpy.zeros(len(rows), dtype=[("p", "<f4", 3), ("n", "<f4", 9), ("t", "<f4", 2), ("b", "<i2", 2), ("w", "<f4", 2)])
     out["p"] = rows["p"]
     out["n"] = numpy.concatenate([vector(rows["n"][:, index]) for index in range(3)], axis=1)
     out["t"] = (rows["t"] * 2.0 + 1) / 65535
     out["b"] = rows["b"] // 3
+    # (a vertex moved by its first node alone: the Xbox's tools left any second one, Halo PC's did not)
+    out["b"][:, 1] = numpy.where(out["b"][:, 1] < nodes, out["b"][:, 1], out["b"][:, 0])
     out["w"][:, 0] = (rows["w"] * 2.0 + 1) / 65535
     out["w"][:, 1] = 1 - out["w"][:, 0]
     return out.tobytes()
@@ -253,9 +255,12 @@ class Builder:
                 it = bytearray(self.bytes(part, 0x68) + bytes(0x1c))
                 struct.pack_into("<HHIII", it, 0x44, 1, 0, triangles, len(self.strips), 0)
                 struct.pack_into("<HHIIII", it, 0x54, 4, 0, vertices, 0, 0, len(self.models))
+                for field in (0x08, 0x0a):
+                    if struct.unpack_from("<H", it, field)[0] >= self.long(address + 0xb8):
+                        struct.pack_into("<H", it, field, 0)
                 self.strips += self.bytes(strip, (triangles + 2) * 2)
                 self.strips += b"\0" * (len(self.strips) % 4)
-                self.models += model_vertices(self.bytes(pointer, vertices * 32))
+                self.models += model_vertices(self.bytes(pointer, vertices * 32), self.long(address + 0xb8))
                 made += it
             if parts:
                 self.old.pointers.add(geometry + 0x28)
@@ -360,6 +365,10 @@ class Builder:
                     piece = pixels.tobytes()
                 pieces[FACES[face] if faces == 6 else 0] = piece
             out += pieces
+        # (the Xbox's compressed levels end at one block; Halo PC's go on to one pixel, each a block)
+        if flags & 2 and flags & 1:
+            for level in range(len(levels), min(mipmaps, max(width, height, depth).bit_length() - 1) + 1):
+                out += pieces
         if order and form in (10, 11, 14, 15, 16):
             form, flags = 11, flags & ~2
             self.put_short(address + 0x14, len(levels) - 1)
