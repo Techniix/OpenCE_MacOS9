@@ -1662,6 +1662,8 @@ static void fog_draw(const struct retro_vertex_program *program, const struct re
 	result.color_uniform = TRUE;
 	for (index = 0; index < count; index++)
 	{
+		if (!retro_fog_reaches(&passes[index], device.vertices, vertex_count))
+			continue;
 		memset(&setup, 0, sizeof(setup));
 		setup.unit_stage[0] = passes[index].stage;
 		setup.unit_stage[1] = setup.unit_stage[2] = setup.unit_stage[3] = -1;
@@ -2240,6 +2242,7 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 	trace_key_check();
 	device.frame++;
 	retro_textures_begin_frame(device.frame);
+	old_card_detail_frame();
 	platform_pump_events();
 
 	vertical_blank_start();

@@ -202,6 +202,8 @@ struct retro_fog_pass
 	unsigned char color[4];
 };
 int retro_fog_passes(struct retro_fog_pass *passes);
+/* whether any of these is thick enough in it to be seen */
+int retro_fog_reaches(const struct retro_fog_pass *pass, const struct retro_vertex *vertices, unsigned long count);
 int retro_mirror_mask_shader(void);
 int retro_mirror_mask_prepare(void);
 int retro_shadow_model_shader(void);
@@ -222,6 +224,7 @@ int retro_detail(void);
 int retro_machine_detail(void);
 /* port/linux/game/old_card_detail.c */
 void old_card_detail_apply(int detail);
+void old_card_detail_frame(void);
 /* whether a texture's texels are a render target's (the device knows) */
 int retro_device_is_render_target(DWORD data);
 

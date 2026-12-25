@@ -1,8 +1,18 @@
 # OpenCE for Mac OS 9
 
-A port of [OpenCE](https://github.com/OpenCommunityEdition/OpenCE), the Halo: Combat Evolved decompilation, to Mac OS 9 on PowerPC. **Work in progress.** It runs on Mac OS 9.2.2 in an emulator: the menus, the campaign, and multiplayer with other Macs and PCs on a local network, with sound and USB gamepads. It has not run on a real Mac yet: [how to test it](docs/macos9/TESTING.md). For the rest, see [port/macos9/README.md](port/macos9/README.md) and the [roadmap](docs/macos9/ROADMAP.md).
+A port of [OpenCE](https://github.com/OpenCommunityEdition/OpenCE), the Halo: Combat Evolved decompilation, to Mac OS 9 on PowerPC. The game's own code, compiled for the G3 and G4.
 
-It is based on [OpenCE_Win9x](https://github.com/Techniix/OpenCE_Win9x). You need your own copy of the Xbox game; no game data is included. OpenCE's own README follows.
+- The campaign and the 13 multiplayer maps
+- Network play with other Macs, and with PCs that run OpenCE
+- Halo Custom Edition maps, converted on a PC
+- USB gamepads, keyboard and mouse
+- Meant for any Mac with a G3 or G4, 256 MB of memory, Mac OS 9 and a 3D card of 16 MB. How fast it is on a real one is what the testing is to say
+
+**It is in testing.** It runs on Mac OS 9.2.2 in an emulator, and has not been on a real Mac yet. If you have one, please try it: [what it needs, how to install it, and what to report](docs/macos9/TESTING.md).
+
+**You need your own copy of the Xbox game.** A page that opens in any browser turns your disc's image into CDs or a disk image for the Mac. Nothing leaves your computer, and no game data is included here.
+
+For how it is made, see [port/macos9/README.md](port/macos9/README.md) and the [roadmap](docs/macos9/ROADMAP.md). It is based on [OpenCE_Win9x](https://github.com/Techniix/OpenCE_Win9x). It is not made or endorsed by Microsoft, Bungie or Halo Studios. OpenCE's own README follows.
 
 ---
 

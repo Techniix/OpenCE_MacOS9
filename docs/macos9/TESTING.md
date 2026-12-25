@@ -1,6 +1,8 @@
 # OpenCE for Mac OS 9: testing on a real Mac
 
-This is an early build. It has run on Mac OS 9.2.2 in an emulator with an ATI Radeon, and on no real Mac yet. Every report helps, also one that says it did not start.
+This is a test version. It has run on Mac OS 9.2.2 in an emulator with an ATI Radeon, and on no real Mac yet: yours may be the first. Every report helps, also one that says it did not start.
+
+You need the Xbox game's disc, or an image of it. No part of the game's data comes with this.
 
 ## What it needs
 
@@ -13,15 +15,17 @@ This is an early build. It has run on Mac OS 9.2.2 in an emulator with an ATI Ra
 
 ## Installing
 
-1. Copy the folder to the hard disk. The game cannot run from a CD, as it writes beside itself.
-2. Put the converted maps in the folder named maps: ui.map, and the levels wanted.
+1. On another computer, open "Halo Disc to Mac.html" in Chrome, Edge, Firefox or Safari, and give it an image of your disc. It makes CDs, or a disk image, with the game and the maps on them.
+2. On the Mac, copy the OpenCE Halo folder to the hard disk. The game cannot run from a CD, as it writes beside itself.
 3. Quit other programs, and open Halo.
+
+If you have the maps from an earlier version: "OpenCE Halo without maps.dsk" is the game alone, on a disk image that Disk Copy opens. Put your maps folder beside it.
 
 The first start takes longer, and so does the first start of each level.
 
 ## Converting the maps
 
-The maps of the Xbox game, from your own disc, are converted on any computer with a browser: open "Halo Disc to Mac.html" (built from `port/macos9/converter`), give it the disc's image or its maps folder, and burn the CDs or copy the folder it makes. Everything happens on that computer; nothing is sent anywhere. Opened from a CD, the game asks to be copied to the hard disk.
+The maps of the Xbox game, from your own disc, are converted on any computer with a browser: "Halo Disc to Mac.html" (built from `port/macos9/converter`) takes the disc's image or its maps folder, and makes CDs, a disk image or the map files. Everything happens on that computer; nothing is sent anywhere. Opened from a CD, the game asks to be copied to the hard disk.
 
 With Python 3 and numpy instead:
 
@@ -33,7 +37,7 @@ Maps of Halo PC's retail version and of the Master Chief Collection do not work.
 
 "Halo Disc to Mac.html" converts these too: "Add Halo Custom Edition maps", with the maps wanted and the bitmaps.map, sounds.map and loc.map of the same Halo Custom Edition folder. They go in a folder named custom_maps, beside maps, and show in the game's map lists under their own names.
 
-- A map can be converted when its tags, its models and its largest level together are 23 MB or less. Most multiplayer maps are; the largest ones are not, and the page says so.
+- A map can be converted when its tags, its models and its largest level together are 23 MB or less. The page says which are not, and why.
 - The page can make textures smaller, for cards of 16 MB.
 - To play one over the network, each Mac needs the converted map and each PC the original of the same version. Macs do not send maps to other players or fetch them.
 
@@ -54,7 +58,7 @@ Many are in the game's menus. All are in config.toml, which the game writes besi
 
 - display.resolution: "640x480" to begin with. "800x600" and "1024x768" are sharper and slower
 - display.mode: "fullscreen", or "windowed" to run in a window of the desktop
-- display.old_card_detail: "auto" chooses by the processor and the card. "full", "reduced" and "low" say which: low leaves out grass, reflections and distant small things, and draws simpler trees and people far off
+- display.old_card_detail: "auto" chooses by the processor and the card. "full", "reduced" and "low" say which: low leaves out grass, shadows, most reflections and distant small things, and draws simpler trees and people far off
 - display.texture_memory: 0 uses what the card says it has. Try 8 when textures make it stutter
 - display.show_fps: true shows frames a second
 - audio.reverb: true has the echo of rooms, for a fast G4
@@ -68,8 +72,9 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 ## Known faults
 
 - It is slow in the campaign's larger scenes.
-- Fog, object shadows and the finest surface detail are missing or simpler than on the Xbox. Water is flat.
+- The finest surface detail and the drifting layers of mist are missing, reflections are plain, and water is flat. At low detail objects cast no shadows.
 - Movies are skipped.
+- Custom Edition maps are new: only maps made for testing were tried, none by other people yet.
 - Network play (Multiplayer, System Link) is new: slayer, races, vehicles and co-op were played between test builds on one computer, not yet between real machines.
 - Saved games are only for the Mac version.
 
@@ -89,9 +94,12 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 
 ## What to send
 
+Open a report at https://github.com/Techniix/OpenCE_MacOS9/issues (New issue, "Report from a Mac"), with:
+
 - The Mac's model, processor speed and memory, its graphics card and Mac OS version
 - "Halo Log.txt" and "debug.txt" from the folder, copied before the next start, which begins them anew
 - What went wrong, and what was on the screen (a photo is fine)
+- Never the maps or other files of the game
 - If Halo does not start, or colors or textures are wrong: open OpenGL Probe, and send the "OpenGL Probe.txt" it writes
 
 The log says every ten seconds how fast the game runs and where the time goes, so a few minutes in one level are already of use.

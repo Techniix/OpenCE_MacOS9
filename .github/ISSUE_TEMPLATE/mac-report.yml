@@ -1,0 +1,66 @@
+name: Report from a Mac
+description: How it ran on yours, also when all went well or it did not start
+title: "[Mac] "
+labels: ["mac report"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Version
+      description: In the Apple menu under About OpenCE Halo, or in the Finder's Get Info
+      placeholder: 0.3b1
+    validations:
+      required: true
+  - type: input
+    id: mac
+    attributes:
+      label: The Mac
+      description: Model, processor and its speed, memory
+      placeholder: Power Mac G4 (Digital Audio), 533 MHz, 512 MB
+    validations:
+      required: true
+  - type: input
+    id: card
+    attributes:
+      label: Graphics card
+      placeholder: ATI Rage 128 Pro, 16 MB
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: Mac OS version
+      placeholder: 9.2.2
+    validations:
+      required: true
+  - type: dropdown
+    id: result
+    attributes:
+      label: How far did it get?
+      options:
+        - It does not start
+        - It starts, but stops or hangs before the main menu
+        - The main menu works, a level does not
+        - It plays, with faults
+        - It plays well
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The level, what you did, and what was on the screen. How fast it felt helps too. A photo is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: The logs
+      description: Drag "Halo Log.txt" and "debug.txt" here, from the game's folder. Copy them before the next start, which begins them anew. If Halo does not start or its colors are wrong, also "OpenGL Probe.txt", which OpenGL Probe writes.
+  - type: checkboxes
+    id: own
+    attributes:
+      label: No game data
+      options:
+        - label: Nothing attached here is a map or another file of the game
+          required: true

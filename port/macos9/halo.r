@@ -59,13 +59,13 @@ resource 'BNDL' (128) {
 };
 
 resource 'vers' (1) {
-	0x00, 0x30, development, 0x03, verUS,
-	"0.3d3",
-	"0.3d3, OpenCE for Mac OS 9"
+	0x00, 0x30, beta, 0x01, verUS,
+	"0.3b1",
+	"0.3b1, OpenCE for Mac OS 9"
 };
 
 resource 'vers' (2) {
-	0x00, 0x30, development, 0x03, verUS,
-	"0.3d3",
+	0x00, 0x30, beta, 0x01, verUS,
+	"0.3b1",
 	"Halo: Combat Evolved for Mac OS 9"
 };

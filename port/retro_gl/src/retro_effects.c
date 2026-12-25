@@ -216,6 +216,46 @@ int retro_fog_passes(struct retro_fog_pass *passes)
 	return count;
 }
 
+/* (what lies close is in no fog yet. The tables rise one way along each side, so
+the corners of what the vertices span say it for all between them) */
+int retro_fog_reaches(const struct retro_fog_pass *pass, const struct retro_vertex *vertices, unsigned long count)
+{
+	const struct table *table = table_get(retro_device_texture(pass->stage));
+	const float *first = vertices[0].texture[pass->stage];
+	float least[2], most[2];
+	unsigned long vertex;
+	int corner;
+
+	if (!table)
+		return TRUE;
+	least[0] = most[0] = first[0];
+	least[1] = most[1] = first[1];
+	for (vertex = 1; vertex < count; vertex++)
+	{
+		const float *at = vertices[vertex].texture[pass->stage];
+
+		if (at[0] < least[0])
+			least[0] = at[0];
+		if (at[0] > most[0])
+			most[0] = at[0];
+		if (at[1] < least[1])
+			least[1] = at[1];
+		if (at[1] > most[1])
+			most[1] = at[1];
+	}
+	for (corner = 0; corner < 4; corner++)
+	{
+		float place[2], blue, alpha;
+
+		place[0] = corner & 1 ? most[0] : least[0];
+		place[1] = corner & 2 ? most[1] : least[1];
+		table_read(table, place, &blue, &alpha);
+		if ((pass->stage ? alpha > blue ? alpha : blue : alpha) * (float)(int)pass->color[3] > 1.5f)
+			return TRUE;
+	}
+	return FALSE;
+}
+
 /* ---------- how much of a level's reflections is seen */
 
 /* (_rasterizer_environment_reflection_lightmap_masks_begin: where the lightmap

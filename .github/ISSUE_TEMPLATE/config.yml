@@ -1,0 +1,5 @@
+blank_issues_enabled: true
+contact_links:
+  - name: How to test, and what to try
+    url: https://github.com/Techniix/OpenCE_MacOS9/blob/main/docs/macos9/TESTING.md
+    about: What a Mac needs, how to convert the maps, and the known faults

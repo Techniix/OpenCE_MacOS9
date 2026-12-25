@@ -22,7 +22,8 @@
 - [ ] Speed: more of the combiners on the card
 - (measured and left: a level's geometry prepared once. Its vertices are a sixth of those drawn, and the cheapest: about 1% of a frame)
 - [x] Compare scenes with the PC's own renderer (`bench_game.py --window`): the HUD's meters, skies, grounds of two details, plasma, sun
-- [ ] Fog, blob shadows, detail pass
+- [x] Fog and objects' shadows; every level looked at beside the PC's own renderer
+- [ ] Detail pass (the finest surface detail), rippling water
 - [x] Display modes of its own (DrawSprocket)
 - [x] Gamepads (InputSprocket), also plugged in while the game runs
 - [x] Network messages in the other builds' byte order, network version 44 (plays 43 to 46)

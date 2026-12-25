@@ -14,12 +14,15 @@ do best without, dimmest first.
 
 #include "cseries.h"
 #include "rasterizer/rasterizer_console_vars.h"
+#include "render/render.h"
 
 /* ---------- globals */
 
 extern boolean render_shadows;
 extern boolean models_two_sided_at_once;
 extern boolean models_simplest_first;
+
+static boolean reflections_indoors_only = FALSE;
 
 /* ---------- public code */
 
@@ -40,12 +43,26 @@ void old_card_detail_apply(int detail)
 		rasterizer_debug_options.draw_environment_specular_lights = FALSE;
 		rasterizer_debug_options.draw_environment_specular_lightmaps = FALSE;
 		/* (what the walls mirror stays: it is most of the light there is in
-		the Covenant's ships) */
+		the Covenant's ships; at low detail, where no sky is seen:
+		old_card_detail_frame) */
 	}
 	if (detail < 1)
 	{
 		models_simplest_first = TRUE;
+		reflections_indoors_only = TRUE;
 		rasterizer_debug_options.draw_environment_diffuse_lights = FALSE;
 		rasterizer_debug_options.draw_detail_objects = FALSE;
+	}
+}
+
+/* after each frame, for the next */
+void old_card_detail_frame(void)
+{
+	if (reflections_indoors_only)
+	{
+		boolean drawn = render.visible_sky_index == NONE;
+
+		rasterizer_debug_options.draw_environment_reflection_lightmap_masks = drawn;
+		rasterizer_debug_options.draw_environment_reflections = drawn;
 	}
 }
