@@ -26,7 +26,7 @@ LIBRARIES = {
 
 
 def version():
-    return re.search(r'"(\d[\w.]*)"', (ROOT / "port/macos9/halo.r").read_text())[1]
+    return re.search(r'verUS,\s*"([^"]+)"', (ROOT / "port/macos9/halo.r").read_text())[1]
 
 
 def plain(markdown):
