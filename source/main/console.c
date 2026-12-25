@@ -393,6 +393,32 @@ static void console_complete(
 	return;
 }
 
+/* port: fgets, ending a line at a \r too, and without the empty ones */
+static boolean console_file_line_read(
+	FILE *file,
+	char *buffer,
+	long size)
+{
+	long length = 0;
+	int character;
+
+	while ((character = fgetc(file)) != EOF)
+	{
+		if (character != '\r' && character != '\n')
+		{
+			if (length < size - 1)
+				buffer[length++] = (char)character;
+		}
+		else if (length > 0)
+		{
+			break;
+		}
+	}
+	buffer[length] = 0;
+
+	return length > 0;
+}
+
 void console_startup(
 	void)
 {
@@ -416,7 +442,9 @@ void console_startup(
 
 	if (file)
 	{
-		while (fgets(buffer, NUMBEROF(buffer)-1, file))
+		/* port: a line ends as a PC's, a Unix machine's or a Mac's does (its
+		editors write a \r alone, which fgets reads on past) */
+		while (console_file_line_read(file, buffer, NUMBEROF(buffer)-1))
 		{
 			strtok(buffer, "\r\n\t");
 			newest_previous_command_index = (console_globals.newest_previous_command_index + 1) % MAXIMUM_NUMBER_OF_PREVIOUS_COMMANDS;
