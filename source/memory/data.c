@@ -75,6 +75,7 @@ symbols in this file:
 
 static void datum_initialize(struct data_array *data, struct datum_header *header);
 static boolean data_usable(struct data_array *data, void const *caller);
+static void *datum_get_checked(struct data_array *data, long index) __attribute__((noinline));
 void platform_log(const char *format, ...);
 
 /* ---------- globals */
@@ -118,6 +119,14 @@ void *datum_try_and_get(
 	short identifier;
 	short absolute_index;
 
+	/* port: nearly every call is this one, asked thousands of times a tick:
+	a whole index of a datum that is there (what follows says the same) */
+	if ((index>>16) && index!=NONE && data->valid && (short)index>=0 && (short)index<data->maximum_count)
+	{
+		header = (struct datum_header *)((byte *)data->data+data->size*(short)index);
+		return header->identifier==(short)(index>>16) ? header : NULL;
+	}
+
 	if (index!=NONE)
 	{
 		identifier = index>>16;
@@ -143,6 +152,26 @@ void *datum_try_and_get(
 }
 
 void *datum_get(
+	struct data_array *data,
+	long index)
+{
+	struct datum_header *header;
+	short identifier;
+	short absolute_index;
+
+	/* port: nearly every call is this one, asked thousands of times a tick:
+	a whole index of a datum that is there (what follows says the same) */
+	if ((index>>16) && data->valid && (short)index>=0 && (short)index<data->count)
+	{
+		header = (struct datum_header *)((byte *)data->data+data->size*(short)index);
+		if (header->identifier==(short)(index>>16))
+			return header;
+	}
+	return datum_get_checked(data, index);
+}
+
+/* port: datum_get, for the calls its first lines do not answer */
+static void *datum_get_checked(
 	struct data_array *data,
 	long index)
 {

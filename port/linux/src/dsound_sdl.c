@@ -1008,6 +1008,7 @@ static void mix_voice_plain(struct sdl_stream *stream, int *output, unsigned lon
 			else if (stride == 1 && !lowpass)
 			{
 				int a = from[0], b = to[0];
+				const short *start = next;
 
 				for (count = run; count; count--, out += 2)
 				{
@@ -1022,32 +1023,62 @@ static void mix_voice_plain(struct sdl_stream *stream, int *output, unsigned lon
 							phase -= 0x10000;
 							a = b;
 							b = *next++;
-							stream->cursor++;
 						}
 				}
+				stream->cursor += next - start;
 				from[0] = from[1] = a;
 				to[0] = to[1] = b;
 			}
-			else
+			else if (stride == 1)
 			{
+				/* (behind something, or far off: one sample, dulled) */
+				int a = from[0], b = to[0], low = state[0];
+				const short *start = next;
+
 				for (count = run; count; count--, out += 2)
 				{
-					int one = from[0] + ((int)((to[0] - from[0]) * (int)(phase >> 2)) >> 14);
-					int other = from[1] + ((int)((to[1] - from[1]) * (int)(phase >> 2)) >> 14);
+					int sample = a + ((int)((b - a) * (int)(phase >> 2)) >> 14);
+
+					low = sample + (((low - sample) * lowpass) >> 14);
+					out[0] += low * gain_left;
+					out[1] += low * gain_right;
+					phase += step;
+					if (count > 1)
+						while (phase >= 0x10000)
+						{
+							phase -= 0x10000;
+							a = b;
+							b = *next++;
+						}
+				}
+				stream->cursor += next - start;
+				from[0] = from[1] = a;
+				to[0] = to[1] = b;
+				state[0] = state[1] = low;
+			}
+			else
+			{
+				int a = from[0], b = to[0], c = from[1], d = to[1], low = state[0], other_low = state[1];
+				/* (mix_voice's: the middle panned, the difference as wide as
+				the far ear's gain) */
+				int far_gain = gain_left < gain_right ? gain_left : gain_right;
+				const short *start = next;
+
+				for (count = run; count; count--, out += 2)
+				{
+					int one = a + ((int)((b - a) * (int)(phase >> 2)) >> 14);
+					int other = c + ((int)((d - c) * (int)(phase >> 2)) >> 14);
 
 					if (lowpass)
 					{
-						state[0] = one + (((state[0] - one) * lowpass) >> 14);
-						state[1] = other + (((state[1] - other) * lowpass) >> 14);
-						one = state[0];
-						other = state[1];
+						low = one + (((low - one) * lowpass) >> 14);
+						other_low = other + (((other_low - other) * lowpass) >> 14);
+						one = low;
+						other = other_low;
 					}
 					if (positioned)
 					{
-						/* (mix_voice's: the middle panned, the difference as
-						wide as the far ear's gain) */
 						int middle = (one + other) >> 1, side = (one - other) >> 1;
-						int far_gain = gain_left < gain_right ? gain_left : gain_right;
 
 						out[0] += middle * gain_left + side * far_gain;
 						out[1] += middle * gain_right - side * far_gain;
@@ -1062,14 +1093,20 @@ static void mix_voice_plain(struct sdl_stream *stream, int *output, unsigned lon
 						while (phase >= 0x10000)
 						{
 							phase -= 0x10000;
-							from[0] = to[0];
-							from[1] = to[1];
-							to[0] = next[0];
-							to[1] = next[second];
-							next += stride;
-							stream->cursor++;
+							a = b;
+							c = d;
+							b = next[0];
+							d = next[1];
+							next += 2;
 						}
 				}
+				stream->cursor += (next - start) / 2;
+				from[0] = a;
+				to[0] = b;
+				from[1] = c;
+				to[1] = d;
+				state[0] = low;
+				state[1] = other_low;
 			}
 		}
 		left += ramp_left * (int)run;

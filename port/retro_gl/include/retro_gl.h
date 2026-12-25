@@ -252,6 +252,11 @@ typedef void RGLvoid;
 	F(void, glActiveTextureARB, (RGLenum texture)) \
 	F(void, glClientActiveTextureARB, (RGLenum texture))
 
+/* (EXT_compiled_vertex_array: both NULL without it) */
+#define RETRO_GL_LOCK_FUNCTIONS(F) \
+	F(void, glLockArraysEXT, (RGLint first, RGLsizei count)) \
+	F(void, glUnlockArraysEXT, (void))
+
 /* what the card offers (retro_gl_load) */
 struct retro_gl_capabilities
 {
@@ -285,6 +290,7 @@ struct retro_gl_table
 #define RETRO_GL_MEMBER(type, name, parameters) type (RETRO_GL_API *rgl_##name) parameters;
 	RETRO_GL_FUNCTIONS(RETRO_GL_MEMBER)
 	RETRO_GL_MULTITEXTURE_FUNCTIONS(RETRO_GL_MEMBER)
+	RETRO_GL_LOCK_FUNCTIONS(RETRO_GL_MEMBER)
 #undef RETRO_GL_MEMBER
 	struct retro_gl_capabilities capabilities;
 };

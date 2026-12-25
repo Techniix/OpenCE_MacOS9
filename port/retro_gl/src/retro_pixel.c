@@ -99,7 +99,16 @@ static unsigned long shader_registers(void)
 static unsigned long logged_hashes[LOGGED_SHADER_COUNT];
 static unsigned long logged_count;
 
+static unsigned long hash_now;
+
 unsigned long retro_pixel_hash(void)
+{
+	return hash_now;
+}
+
+/* the shader the state has now: once for a draw, which asks for it several
+times */
+void retro_pixel_hash_update(void)
 {
 	unsigned long hash = 2166136261UL, index;
 
@@ -114,7 +123,7 @@ unsigned long retro_pixel_hash(void)
 	hash = (hash ^ D3D__RenderState[D3DRS_PSFINALCOMBINERINPUTSABCD]) * 16777619UL;
 	hash = (hash ^ D3D__RenderState[D3DRS_PSFINALCOMBINERINPUTSEFG]) * 16777619UL;
 	hash = (hash ^ D3D__RenderState[D3DRS_PSTEXTUREMODES]) * 16777619UL;
-	return hash;
+	hash_now = hash;
 }
 
 static void shader_log(unsigned long registers)
@@ -953,6 +962,19 @@ static void constants_swap(const DWORD *constants, DWORD *aside)
 	}
 }
 
+/* plain, of a constant that is mostly the last draw's */
+static DWORD plain_constant(int index, DWORD color)
+{
+	static struct { DWORD color, plain; } last[19];
+
+	if (last[index].color != color)
+	{
+		last[index].color = color;
+		last[index].plain = plain(color);
+	}
+	return last[index].plain;
+}
+
 static struct judgement *judgement_find(const struct retro_vertex *vertex, unsigned long registers)
 {
 	enum { COUNT = 1024, WAYS = 4 };
@@ -970,12 +992,12 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	key.shader = retro_pixel_hash();
 	for (index = 0; index < 8; index++)
 	{
-		key.constants[index] = plain(state[D3DRS_PSCONSTANT0_0 + index]);
-		key.constants[8 + index] = plain(state[D3DRS_PSCONSTANT1_0 + index]);
+		key.constants[index] = plain_constant(index, state[D3DRS_PSCONSTANT0_0 + index]);
+		key.constants[8 + index] = plain_constant(8 + index, state[D3DRS_PSCONSTANT1_0 + index]);
 	}
-	key.constants[16] = plain(state[D3DRS_PSFINALCOMBINERCONSTANT0]);
-	key.constants[17] = plain(state[D3DRS_PSFINALCOMBINERCONSTANT1]);
-	key.constants[18] = plain(state[D3DRS_FOGCOLOR]);
+	key.constants[16] = plain_constant(16, state[D3DRS_PSFINALCOMBINERCONSTANT0]);
+	key.constants[17] = plain_constant(17, state[D3DRS_PSFINALCOMBINERCONSTANT1]);
+	key.constants[18] = plain_constant(18, state[D3DRS_FOGCOLOR]);
 	for (index = 0; index < 4; index++)
 	{
 		key.diffuse[index] = (unsigned char)plain(vertex->diffuse[index]);
@@ -1103,11 +1125,12 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 /* shader_scale, kept: it goes by how bright the draw is, in coarse steps */
 static int scale_find(const struct judgement *judged, const struct retro_vertex *vertex, unsigned long stages)
 {
-	enum { COUNT = 1024 };
+	enum { COUNT = 1024, WAYS = 4 };
 	static struct { unsigned long hash; int scale; } kept[COUNT];
+	static unsigned next;
 	const DWORD *state = D3D__RenderState;
 	unsigned long hash = (2166136261UL ^ judged->shader) * 16777619UL;
-	int index;
+	int index, way;
 
 	hash = (hash ^ stages) * 16777619UL;
 	for (index = 0; index < 8; index++)
@@ -1117,12 +1140,13 @@ static int scale_find(const struct judgement *judged, const struct retro_vertex 
 		hash = (hash ^ (coarse(vertex->diffuse[index]) | coarse(vertex->specular[index]) << 8 |
 			(unsigned long)judged->averages[index][0] << 16)) * 16777619UL;
 	hash |= 1;
-	index = (int)((hash ^ hash >> 16) >> 1 & (COUNT - 1));
-	if (kept[index].hash != hash)
-	{
-		kept[index].hash = hash;
-		kept[index].scale = shader_scale(vertex, stages);
-	}
+	index = (int)((hash ^ hash >> 16) >> 1 & (COUNT / WAYS - 1)) * WAYS;
+	for (way = 0; way < WAYS; way++)
+		if (kept[index + way].hash == hash)
+			return kept[index + way].scale;
+	index += next++ % WAYS;
+	kept[index].hash = hash;
+	kept[index].scale = shader_scale(vertex, stages);
 	return kept[index].scale;
 }
 

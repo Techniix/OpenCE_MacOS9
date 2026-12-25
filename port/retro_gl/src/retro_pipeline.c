@@ -60,11 +60,14 @@ enum
 {
 	MAXIMUM_NODES = 3072,
 	MAXIMUM_OUTPUTS = 24,
-	MAXIMUM_PIPELINES = 512,
+	MAXIMUM_PIPELINES = 1024,
 	PIPELINE_BUCKETS = 256,
 	HASH_SIZE = 4096,
 	BATCH = 32,
 };
+
+/* (instead of the stages wanted) */
+#define STAGES_JUDGE 0x80000000UL
 
 struct node
 {
@@ -1042,6 +1045,16 @@ static struct pipeline *pipeline_build(const struct pipeline_key *key, const uns
 		diffuse[component] = clamp(vertex.outputs[_output_diffuse][component], 0.0f, 1.0f);
 		specular[component] = clamp(vertex.outputs[_output_specular][component], 0.0f, 1.0f);
 	}
+	/* (only what judges what the units do: retro_pipeline_judge) */
+	if (key->stages == STAGES_JUDGE)
+	{
+		for (component = 0; component < 4; component++)
+			output_add(pipeline, diffuse[component], offsetof(struct retro_vertex, texture) + component * 4, FALSE);
+		for (component = 0; component < 4; component++)
+			output_add(pipeline, specular[component], offsetof(struct retro_vertex, texture) + 16 + component * 4, FALSE);
+		output_add(pipeline, vertex.outputs[_output_fog][0], offsetof(struct retro_vertex, texture) + 32, FALSE);
+		goto outputs_known;
+	}
 	combiners_build(diffuse, specular, vertex.outputs[_output_fog][0], key->textures, color);
 
 	for (component = 0; component < 4; component++)
@@ -1064,6 +1077,7 @@ static struct pipeline *pipeline_build(const struct pipeline_key *key, const uns
 
 		output_add(pipeline, byte, offsetof(struct retro_vertex, diffuse) + component, TRUE);
 	}
+outputs_known:
 	if (graph.full)
 	{
 		pipeline->failed = TRUE;
@@ -1170,6 +1184,17 @@ static void tables_make(void)
 		packed_z_values[index] = (index < 512 ? index : index - 1024) / 511.0f;
 }
 
+/* (mostly the last draw's) */
+static void shader_constant_read(int index, DWORD color)
+{
+	static DWORD last[SHADER_CONSTANT_COUNT];
+
+	if (last[index] == color)
+		return;
+	last[index] = color;
+	retro_color_to_floats(color, shader_constants + index * 4);
+}
+
 static void shader_constants_read(void)
 {
 	const DWORD *state = D3D__RenderState;
@@ -1177,12 +1202,12 @@ static void shader_constants_read(void)
 
 	for (stage = 0; stage < 8; stage++)
 	{
-		retro_color_to_floats(state[D3DRS_PSCONSTANT0_0 + stage], shader_constants + (_shader_constant_c0 + stage) * 4);
-		retro_color_to_floats(state[D3DRS_PSCONSTANT1_0 + stage], shader_constants + (_shader_constant_c1 + stage) * 4);
+		shader_constant_read(_shader_constant_c0 + stage, state[D3DRS_PSCONSTANT0_0 + stage]);
+		shader_constant_read(_shader_constant_c1 + stage, state[D3DRS_PSCONSTANT1_0 + stage]);
 	}
-	retro_color_to_floats(state[D3DRS_PSFINALCOMBINERCONSTANT0], shader_constants + _shader_constant_final0 * 4);
-	retro_color_to_floats(state[D3DRS_PSFINALCOMBINERCONSTANT1], shader_constants + _shader_constant_final1 * 4);
-	retro_color_to_floats(state[D3DRS_FOGCOLOR], shader_constants + _shader_constant_fog * 4);
+	shader_constant_read(_shader_constant_final0, state[D3DRS_PSFINALCOMBINERCONSTANT0]);
+	shader_constant_read(_shader_constant_final1, state[D3DRS_PSFINALCOMBINERCONSTANT1]);
+	shader_constant_read(_shader_constant_fog, state[D3DRS_FOGCOLOR]);
 	memcpy(shader_constants + _shader_constant_texture0 * 4, retro_pixel_texture_values(), 16 * sizeof(float));
 }
 
@@ -1411,7 +1436,7 @@ struct code_arguments
 
 enum
 {
-	CODE_SIZE = 0x80000,
+	CODE_SIZE = 0x180000,
 	MAXIMUM_STREAMS = 4,
 	/* registers */
 	_r_uniforms = 4, _r_out = 5, _r_constants = 6, _r_bytes = 7, _r_packed = 8, _r_packed_z = 9, _r_scratch = 10,
@@ -1788,6 +1813,7 @@ static void code_make(struct pipeline *pipeline, const struct retro_vertex_progr
 	{
 		code.used = 0;
 		code.generation++;
+		platform_log("vertex pipelines: their code is made anew");
 	}
 	start = code.used;
 	code.failed = FALSE;
@@ -2036,13 +2062,16 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 	memset(&key, 0, sizeof(key));
 	key.program = program;
 	key.program_id = program->id;
-	key.shader = retro_pixel_hash();
+	key.shader = stages == STAGES_JUDGE ? 0 : retro_pixel_hash();
 	key.textures = textures;
 	key.stages = stages;
 	key.layout = program->element_count;
 	key.listed = draw->list != NULL;
-	memcpy(key.attribute_zeros, draw->zeros, sizeof(key.attribute_zeros));
-	memcpy(key.attribute_ones, draw->ones, sizeof(key.attribute_ones));
+	if (stages != STAGES_JUDGE)
+	{
+		memcpy(key.attribute_zeros, draw->zeros, sizeof(key.attribute_zeros));
+		memcpy(key.attribute_ones, draw->ones, sizeof(key.attribute_ones));
+	}
 	for (index = 0; index < (int)program->element_count; index++)
 	{
 		if (draw->bases[index])
@@ -2072,14 +2101,15 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 			constants_read(program, &last[at].read);
 		}
 		memset(&zero_constants, 0, sizeof(zero_constants));
-		for (word = 0; word < RETRO_CONSTANT_COUNT / 8; word++)
+		/* (one vertex: a pipeline for each way its lights are out would take
+		longer to make than it ever saves) */
+		for (word = stages == STAGES_JUDGE ? RETRO_CONSTANT_COUNT / 8 : 0; word < RETRO_CONSTANT_COUNT / 8; word++)
 		{
 			unsigned long bits = last[at].read.bits[word], zeros = 0;
-			int bit;
 
-			for (bit = 0; bits; bit++, bits >>= 1)
-				if ((bits & 1) && constants[word * 32 + bit] == 0.0f)
-					zeros |= 1UL << bit;
+			for (; bits; bits &= bits - 1)
+				if (constants[word * 32 + __builtin_ctzl(bits)] == 0.0f)
+					zeros |= bits & (0 - bits);
 			if (zeros)
 			{
 				zero_constants.bits[word] = zeros;
@@ -2157,4 +2187,20 @@ const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex
 	batches_run(pipeline, draw, state->constants[0], uniforms, count, out);
 	(void)check;
 	return &pipeline->result;
+}
+
+BOOL retro_pipeline_judge(const struct retro_vertex_program *program, const struct retro_vertex_state *state,
+	const struct retro_pipeline_draw *draw, struct retro_vertex *out)
+{
+	int component;
+
+	if (!retro_pipeline_run(program, state, draw, 0, STAGES_JUDGE, 1, out))
+		return FALSE;
+	for (component = 0; component < 4; component++)
+	{
+		out->diffuse[component] = (unsigned char)(out->texture[0][component] * 255.0f + 0.5f);
+		out->specular[component] = (unsigned char)(out->texture[1][component] * 255.0f + 0.5f);
+	}
+	out->fog = out->texture[2][0];
+	return TRUE;
 }

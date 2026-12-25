@@ -246,6 +246,9 @@ static struct cache_file_tag_instance *cache_get_tag_instance(
 	long tag_index);
 static struct cache_file_tag_instance *cache_empty_tag_instance(
 	long tag_index);
+static void *tag_get_checked(
+	long group_tag,
+	long tag_index) __attribute__((noinline));
 static boolean cache_file_region_contains(
 	void const *region,
 	unsigned long region_size,
@@ -1674,6 +1677,29 @@ void scenario_structure_bsp_unload(
 }
 
 void *tag_get(
+	long group_tag,
+	long tag_index)
+{
+	/* port: nearly every call is this one, asked thousands of times a tick: a
+	whole index of a loaded tag of the group (tag_get_checked says the same) */
+	if (cache_file_globals.tags_loaded && global_tag_instances &&
+		(short)tag_index >= 0 && (short)tag_index < global_tag_count)
+	{
+		struct cache_file_tag_instance *tag_instance = &global_tag_instances[(short)tag_index];
+
+		if (tag_instance->tag_index == tag_index && tag_instance->base_address &&
+			(tag_instance->group_tag == group_tag || tag_instance->parent_group_tags[0] == group_tag ||
+				tag_instance->parent_group_tags[1] == group_tag))
+		{
+			return tag_instance->base_address;
+		}
+	}
+
+	return tag_get_checked(group_tag, tag_index);
+}
+
+/* port: tag_get, for the calls its first lines do not answer */
+static void *tag_get_checked(
 	long group_tag,
 	long tag_index)
 {

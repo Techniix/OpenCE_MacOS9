@@ -172,6 +172,19 @@ int retro_gl_load(void)
 			retro_gl_capabilities.texture_units = value < 1 ? 1 : value > 4 ? 4 : value;
 		}
 	}
+	RGL.rgl_glLockArraysEXT = NULL;
+	RGL.rgl_glUnlockArraysEXT = NULL;
+#ifdef macintosh
+	/* (each vertex goes through the driver once, not at each of its indices.
+	Only the Macs' OpenGL is known to be right about it) */
+	if (retro_gl_has_extension("GL_EXT_compiled_vertex_array"))
+	{
+		RGL.rgl_glLockArraysEXT = (void (RETRO_GL_API *)(RGLint, RGLsizei))SDL_GL_GetProcAddress("glLockArraysEXT");
+		RGL.rgl_glUnlockArraysEXT = (void (RETRO_GL_API *)(void))SDL_GL_GetProcAddress("glUnlockArraysEXT");
+		if (!RGL.rgl_glUnlockArraysEXT)
+			RGL.rgl_glLockArraysEXT = NULL;
+	}
+#endif
 	value = 0;
 	RGL.rgl_glGetIntegerv(RGL_MAX_TEXTURE_SIZE, &value);
 	retro_gl_capabilities.maximum_texture_size = value >= 64 ? value : 256;
@@ -194,10 +207,11 @@ int retro_gl_load(void)
 	entry_describe("loaded");
 	platform_log("OpenGL: %s, %s, version %s", (const char *)RGL.rgl_glGetString(RGL_VENDOR),
 		(const char *)RGL.rgl_glGetString(RGL_RENDERER), (const char *)RGL.rgl_glGetString(RGL_VERSION));
-	platform_log("OpenGL: %d texture units, textures up to %d, depth %d bits, stencil %d bits%s%s%s",
+	platform_log("OpenGL: %.900s", (const char *)RGL.rgl_glGetString(RGL_EXTENSIONS));
+	platform_log("OpenGL: %d texture units, textures up to %d, depth %d bits, stencil %d bits%s%s%s%s",
 		retro_gl_capabilities.texture_units, retro_gl_capabilities.maximum_texture_size,
 		retro_gl_capabilities.depth_bits, retro_gl_capabilities.stencil_bits,
 		retro_gl_capabilities.env_combine ? ", combine" : "", retro_gl_capabilities.env_add ? ", add" : "",
-		retro_gl_capabilities.packed_texels ? ", packed texels" : "");
+		retro_gl_capabilities.packed_texels ? ", packed texels" : "", RGL.rgl_glLockArraysEXT ? ", locked arrays" : "");
 	return TRUE;
 }

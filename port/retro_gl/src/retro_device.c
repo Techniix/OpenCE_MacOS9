@@ -151,10 +151,17 @@ float retro_dword_to_float(DWORD value)
 
 void retro_color_to_floats(D3DCOLOR color, float *rgba)
 {
-	rgba[0] = ((color >> 16) & 0xff) / 255.0f;
-	rgba[1] = ((color >> 8) & 0xff) / 255.0f;
-	rgba[2] = (color & 0xff) / 255.0f;
-	rgba[3] = ((color >> 24) & 0xff) / 255.0f;
+	/* (a table: a division takes a G3 as long as a dozen of these) */
+	static float values[256];
+	int index;
+
+	if (values[255] == 0.0f)
+		for (index = 0; index < 256; index++)
+			values[index] = (float)index / 255.0f;
+	rgba[0] = values[(color >> 16) & 0xff];
+	rgba[1] = values[(color >> 8) & 0xff];
+	rgba[2] = values[color & 0xff];
+	rgba[3] = values[(color >> 24) & 0xff];
 }
 
 const D3DBaseTexture *retro_device_texture(int stage)
@@ -1478,7 +1485,8 @@ static void first_vertex_find(const struct retro_vertex_program *program, const 
 
 	if (!draw->bases[0] || !program->element_count)
 	{
-		vertices_run(program, state, draw, 1, out);
+		if (!retro_pipeline_judge(program, state, draw, out))
+			vertices_run(program, state, draw, 1, out);
 		return;
 	}
 	hash = (hash ^ (unsigned long)draw->bases[0]) * 16777619UL;
@@ -1508,7 +1516,8 @@ static void first_vertex_find(const struct retro_vertex_program *program, const 
 	at = (hash ^ hash >> 16) % COUNT;
 	if (kept[at].hash != hash || device.frame - kept[at].frame >= FRAMES)
 	{
-		vertices_run(program, state, draw, 1, out);
+		if (!retro_pipeline_judge(program, state, draw, out))
+			vertices_run(program, state, draw, 1, out);
 		kept[at].hash = hash;
 		/* (not all of them asked again in the same frame) */
 		kept[at].frame = device.frame - hash % (FRAMES / 2);
@@ -1538,6 +1547,7 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 	if (!vertices_reserve(vertex_count))
 		return;
 	vertices = device.vertices;
+	retro_pixel_hash_update();
 	raster_state_apply();
 	if (program)
 	{
@@ -1635,7 +1645,13 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 		size = result ? result->texture_size[stage] : 4;
 		coordinates_array(unit, stage, size, vertices);
 	}
-	if (indices)
+	if (indices && RGL.rgl_glLockArraysEXT && index_count > vertex_count)
+	{
+		RGL.rgl_glLockArraysEXT(0, (RGLsizei)vertex_count);
+		RGL.rgl_glDrawElements(primitive_mode(type), (RGLsizei)index_count, RGL_UNSIGNED_SHORT, indices);
+		RGL.rgl_glUnlockArraysEXT();
+	}
+	else if (indices)
 		RGL.rgl_glDrawElements(primitive_mode(type), (RGLsizei)index_count, RGL_UNSIGNED_SHORT, indices);
 	else
 		RGL.rgl_glDrawArrays(primitive_mode(type), 0, (RGLsizei)vertex_count);
@@ -1705,48 +1721,65 @@ static BOOL crown_draw(const struct retro_vertex_program *program, D3DPRIMITIVET
 void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT vertex_count, CONST WORD *index_data)
 {
 	struct retro_vertex_program *program;
-	/* each vertex's place among those used, plus one, and which they are */
-	static unsigned short places[0x10000], list[0x10000];
+	/* each vertex's place among those used, under the draw's number, and which
+	they are */
+	static unsigned long places[0x10000], serial;
+	static unsigned short list[0x10000];
 	struct retro_pipeline_draw draw;
-	unsigned long minimum = 0xffff, maximum = 0, index, range, used = 0;
+	unsigned long minimum = 0xffff, maximum = 0, index, range, used = 0, first = index_data ? index_data[0] : 0;
+	BOOL ordered = TRUE;
+	WORD *indices;
 
 	if (!vertex_count || !index_data || !(program = draw_begin(FALSE)))
 		return;
 	if (crown_draw(program, primitive_type, vertex_count, index_data))
 		return;
-	for (index = 0; index < vertex_count; index++)
-	{
-		if (index_data[index] < minimum)
-			minimum = index_data[index];
-		if (index_data[index] > maximum)
-			maximum = index_data[index];
-	}
 	if (!indices_reserve(vertex_count))
 		return;
 	/* the vertices the indices reach, from the base vertex on (index i is
 	vertex base + i). What is seen of a level's surfaces is often drawn from
 	buffers of them all: then only the vertices used are run, a third to two
 	thirds of those between the first and the last */
-	range = maximum - minimum + 1;
-	memset(places, 0, range * sizeof(*places));
+	if (serial == 0xffff)
+	{
+		memset(places, 0, sizeof(places));
+		serial = 0;
+	}
+	serial++;
+	indices = device.indices;
 	for (index = 0; index < vertex_count; index++)
 	{
-		unsigned long from = index_data[index] - minimum;
+		unsigned long from = index_data[index], place = places[from];
 
-		if (!places[from])
+		if (place >> 16 != serial)
 		{
-			list[used] = (unsigned short)from;
-			places[from] = (unsigned short)++used;
+			place = serial << 16 | used;
+			places[from] = place;
+			if (from < minimum)
+				minimum = from;
+			if (from > maximum)
+				maximum = from;
+			ordered &= from == first + used;
+			list[used++] = (unsigned short)from;
 		}
-		device.indices[index] = (WORD)(places[from] - 1);
+		indices[index] = (WORD)place;
 	}
-	draw_from_streams(program, device.base_vertex_index + minimum, &draw);
-	if (used < range - range / 8)
+	range = maximum - minimum + 1;
+	if (ordered)
+	{
+		/* (one after another, as most models' are) */
+		draw_from_streams(program, device.base_vertex_index + first, &draw);
+	}
+	else if (used < range - range / 8)
+	{
+		draw_from_streams(program, device.base_vertex_index, &draw);
 		draw.list = list;
+	}
 	else
 	{
+		draw_from_streams(program, device.base_vertex_index + minimum, &draw);
 		for (index = 0; index < vertex_count; index++)
-			device.indices[index] = (WORD)(index_data[index] - minimum);
+			indices[index] = (WORD)(index_data[index] - minimum);
 		used = range;
 	}
 	draw_same_find(program, &draw, used);

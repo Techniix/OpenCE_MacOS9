@@ -1022,13 +1022,14 @@ static void budget_check(unsigned long frame)
 side, for what it reflects): its smallest level's texels */
 void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result)
 {
-	enum { COUNT = 512 };
+	enum { COUNT = 1024, WAYS = 4 };
+	static unsigned next;
 	static struct
 	{
 		DWORD data, format;
 		unsigned long generation;
 		float color[4];
-	} kept[COUNT], *slot;
+	} kept[COUNT], *slot, *way;
 	struct xgpu_texture_description description;
 	const D3DCOLOR *colors = palette && palette->Data ? PLATFORM_PHYSICAL_TO_VIRTUAL(palette->Data) : NULL;
 	unsigned long address, offset, level, index, count, strips, sum[4] = { 0, 0, 0, 0 };
@@ -1038,7 +1039,12 @@ void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 
 	if (!texture || !texture->Data || retro_device_is_render_target(texture->Data))
 		return;
-	slot = &kept[(texture->Data >> 7) * 2654435761UL >> 23 & (COUNT - 1)];
+	way = &kept[((texture->Data >> 7) * 2654435761UL >> 22 & (COUNT / WAYS - 1)) * WAYS];
+	for (slot = way; slot < way + WAYS; slot++)
+		if (slot->data == texture->Data && slot->format == texture->Format)
+			break;
+	if (slot == way + WAYS)
+		slot = way + next++ % WAYS;
 	address = (unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data);
 	if (slot->data != texture->Data || slot->format != texture->Format ||
 		memory_watch_generation(address, 64) > slot->generation)

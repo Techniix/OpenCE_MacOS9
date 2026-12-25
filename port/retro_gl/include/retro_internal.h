@@ -156,6 +156,10 @@ given (retro_pixel_textures). NULL if it cannot: the plain forms can */
 const struct retro_pipeline_result *retro_pipeline_run(const struct retro_vertex_program *program,
 	const struct retro_vertex_state *state, const struct retro_pipeline_draw *draw, unsigned long textures,
 	unsigned long stages, unsigned long count, struct retro_vertex *out);
+/* the first vertex's colors and fog, which judge what the units do; FALSE if
+it cannot */
+BOOL retro_pipeline_judge(const struct retro_vertex_program *program, const struct retro_vertex_state *state,
+	const struct retro_pipeline_draw *draw, struct retro_vertex *out);
 
 /* ---------- textures (retro_textures.c) */
 
@@ -234,6 +238,7 @@ extern struct retro_pixel_statistics
 } retro_pixel_statistics;
 /* the shader's combiners, as a number (each logged once by it) */
 unsigned long retro_pixel_hash(void);
+void retro_pixel_hash_update(void);
 int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vertex *first_vertex);
 /* each vertex's color as the pixel shader makes it with its textures white
 (retro_pixel.c): what the texture units then multiply the textures into */
