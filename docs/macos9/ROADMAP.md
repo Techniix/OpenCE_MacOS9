@@ -18,7 +18,9 @@
 - [x] Speed: shaders compiled to PowerPC code, only the vertices used, textures within the card's memory
 - [x] Speed: three levels of detail, chosen by the processor and the card; each shader judged once
 - [x] Speed: whole-number sound mixer, OpenGL told only what changes, fewer leaves on trees far off
-- [ ] Speed: static geometry prepared once, more of the combiners on the card
+- [x] Speed: a draw's first vertex, constants and indices looked at once, locked vertex arrays, shorter ways to objects and tags
+- [ ] Speed: more of the combiners on the card
+- (measured and left: a level's geometry prepared once. Its vertices are a sixth of those drawn, and the cheapest: about 1% of a frame)
 - [x] Compare scenes with the PC's own renderer (`bench_game.py --window`): the HUD's meters, skies, grounds of two details, plasma, sun
 - [ ] Fog, blob shadows, detail pass
 - [x] Display modes of its own (DrawSprocket)
@@ -29,6 +31,8 @@
 - [x] Map converter in the browser: disc image or maps folder to CDs for the Mac ([port/macos9/converter](../../port/macos9/converter/README.md))
 - [x] Vehicles and co-op between a PowerPC and a PC build, hosting and joining, compared second by second
 - [ ] Network play of every game type, and between real machines
-- [ ] Custom Edition maps, up to what a Mac's memory holds
+- [x] Custom Edition maps, converted on the PC, up to 23 MB of tags, models and level; played against a PC with the original
+- [ ] Custom Edition maps by other people: the converter was tried on maps made from the Xbox's
+- [ ] Sharing Custom Edition maps between Macs
 - [ ] Saved games and profiles in the other builds' byte order
 - [ ] Test on real G3 and G4 machines ([TESTING.md](TESTING.md))

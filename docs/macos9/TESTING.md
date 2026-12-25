@@ -27,7 +27,15 @@ With Python 3 and numpy instead:
 
     python3 port/macos9/tools/map_swap.py maps/*.map -o converted
 
-Maps of Halo PC, Custom Edition or the Master Chief Collection do not work.
+Maps of Halo PC's retail version and of the Master Chief Collection do not work.
+
+### Custom Edition maps
+
+"Halo Disc to Mac.html" converts these too: "Add Halo Custom Edition maps", with the maps wanted and the bitmaps.map, sounds.map and loc.map of the same Halo Custom Edition folder. They go in a folder named custom_maps, beside maps, and show in the game's map lists under their own names.
+
+- A map can be converted when its tags, its models and its largest level together are 23 MB or less. Most multiplayer maps are; the largest ones are not, and the page says so.
+- The page can make textures smaller, for cards of 16 MB.
+- To play one over the network, each Mac needs the converted map and each PC the original of the same version. Macs do not send maps to other players or fetch them.
 
 ## Keys
 
@@ -74,9 +82,10 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 5. Pause, quit to the menu, start another level.
 6. Command-Q: does the desktop come back as it was, at its own size?
 7. Start again and load the saved game.
-8. With a second Mac or a PC with OpenCE on the same network: Multiplayer, System Link, one creates a game and the other joins.
-9. Command-Tab to the Finder and back while playing.
-10. If all is well: 800x600, a longer game, other levels.
+8. A Custom Edition map: which one, does it convert, does it look and play right?
+9. With a second Mac or a PC with OpenCE on the same network: Multiplayer, System Link, one creates a game and the other joins.
+10. Command-Tab to the Finder and back while playing.
+11. If all is well: 800x600, a longer game, other levels.
 
 ## What to send
 
