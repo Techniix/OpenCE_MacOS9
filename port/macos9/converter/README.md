@@ -45,6 +45,7 @@ own disc.
 | `src/layouts.json` | Where the numbers are, by `make_layouts.py`, from Invader's tag definitions (GPL-3.0) and the game's own widths |
 | `custom_edition/` | A Custom Edition map to one of the Xbox's kind, in C, with the game's own loader; `build_wasm.py` makes `src/custom_edition.wasm` (clang, wasi-libc) |
 | `src/custom_edition.js` | What runs it |
+| `src/finder.js` | What the Finder shows: windows, icons, and read-mes for SimpleText |
 | `src/disc.js` | The files of an Xbox disc's image |
 | `src/hfs.js` | A Mac OS standard volume, with types, creators and resources |
 | `src/jobs.js`, `src/maps.js` | What is put on which disc; the maps' names |

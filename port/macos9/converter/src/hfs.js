@@ -5,10 +5,13 @@ A Mac OS standard (HFS) volume, made whole: the disc a Mac opens, with each
 file's type, creator and resources. Nothing is ever changed in it after, so
 its files lie one after another and the volume has no room to spare.
 
-hfsVolume({ name, items, date }) gives the volume in parts, Uint8Arrays and
+hfsVolume({ name, items, date, flags, window }) gives the volume in parts, Uint8Arrays and
 what the files' data was given as (a Blob, say), to be put end to end. An
 item is a folder, { name, items }, or a file, { name, data, resources, type,
-creator, flags }; data and resources have a length or a size.
+creator, flags }; data and resources have a length or a size. For the Finder,
+either may have a place, [across, down] in its folder's window, and a folder its
+flags and its window, [top, left, bottom, right] on the screen; the disc's own
+opens by itself when it has one.
 */
 
 const BLOCK = 512, NODE = 512;
@@ -120,12 +123,15 @@ function tree(records, keyLength, minimum) {
 	return out.bytes;
 }
 
-export function hfsVolume({ name, items, date = new Date() }) {
+export function hfsVolume({ name, items, date = new Date(), flags = 0, window = null }) {
 	const now = Math.floor(date.getTime() / 1000) - date.getTimezoneOffset() * 60 + EPOCH;
-	const folders = [{ id: ROOT, parent: ROOT_PARENT, name, items }], files = [];
+	const folders = [{ id: ROOT, parent: ROOT_PARENT, name, items, flags, window }], files = [];
 	let next = FIRST_FILE;
 
 	const checked = (value, longest) => {
+		/* (the one name with such a letter in it: a folder's own icon) */
+		if (value === "Icon\r")
+			return;
 		if (!value.length || value.length > longest || /[:\0-\x1f\x7f-\uffff]/.test(value))
 			throw new Error(`"${value}" is not a name for a Mac disc`);
 	};
@@ -168,13 +174,15 @@ export function hfsVolume({ name, items, date = new Date() }) {
 		data: new Bytes(46).u8(3, 0).skip(8).u32(parent).pascal(threadName, 32).bytes });
 	for (const folder of folders) {
 		records.push({ parent: folder.parent, name: folder.name, data: new Bytes(70).u8(1, 0).u16(0, folder.items.length)
-			.u32(folder.id, now, now, 0).bytes });
+			.u32(folder.id, now, now, 0).u16(...folder.window || [0, 0, 0, 0]).u16(folder.flags || 0)
+			.u16(...folder.place ? [folder.place[1], folder.place[0]] : [0, 0]).u16(folder.window ? 0x0100 : 0).bytes });
 		thread(folder.id, folder.parent, folder.name);
 	}
 	for (const file of files) {
 		const { dataExtent, resourceExtent } = file, data = sizeOf(file.data), resources = sizeOf(file.resources);
 		records.push({ parent: file.parent, name: file.name, data: new Bytes(102).u8(2, 0, 0, 0)
-			.text(file.type || "????", 4).text(file.creator || "????", 4).u16(file.flags || 0).skip(6).u32(file.id)
+			.text(file.type || "????", 4).text(file.creator || "????", 4).u16(file.flags || 0)
+			.u16(...file.place ? [file.place[1], file.place[0]] : [0, 0], 0).u32(file.id)
 			.u16(dataExtent[0]).u32(data, dataExtent[1] * allocation)
 			.u16(resourceExtent[0]).u32(resources, resourceExtent[1] * allocation).u32(now, now, 0)
 			.skip(16).u16(0).u16(...dataExtent, 0, 0, 0, 0).u16(...resourceExtent, 0, 0, 0, 0).bytes });
@@ -195,7 +203,9 @@ export function hfsVolume({ name, items, date = new Date() }) {
 	block.u16(0x4244).u32(now, now).u16(0x0100, folders[0].items.filter(item => !item.items).length, 3, 0, total)
 		.u32(allocation, allocation * 4).u16(first).u32(next).u16(total - place.next).pascal(name, 28).u32(0).u16(0).u32(1)
 		.u32(extentsTree.length, catalog.length).u16(folders[0].items.filter(item => item.items).length)
-		.u32(files.length, folders.length - 1).skip(32).u16(0, 0, 0)
+		.u32(files.length, folders.length - 1)
+		/* (the third of these: the folder whose window the Finder opens) */
+		.u32(0, 0, window ? ROOT : 0, 0, 0, 0, 0, 0).u16(0, 0, 0)
 		.u32(extentsTree.length).u16(...extents, 0, 0, 0, 0).u32(catalog.length).u16(...catalogExtent, 0, 0, 0, 0);
 	head.seek(2 * BLOCK).set(block.bytes);
 

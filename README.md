@@ -12,6 +12,8 @@ A port of [OpenCE](https://github.com/OpenCommunityEdition/OpenCE), the Halo: Co
 
 **You need your own copy of the Xbox game.** A page that opens in any browser turns your disc's image into CDs or a disk image for the Mac. Nothing leaves your computer, and no game data is included here.
 
+**Download it from the [releases](https://github.com/Techniix/OpenCE_MacOS9/releases)**: "Halo-Disc-to-Mac" is the page that makes the CDs, with the game in it. "OpenCE-Halo" is the game alone, a StuffIt archive for a Mac that has the maps already.
+
 For how it is made, see [port/macos9/README.md](port/macos9/README.md) and the [roadmap](docs/macos9/ROADMAP.md). It is based on [OpenCE_Win9x](https://github.com/Techniix/OpenCE_Win9x). It is not made or endorsed by Microsoft, Bungie or Halo Studios. OpenCE's own README follows.
 
 ---

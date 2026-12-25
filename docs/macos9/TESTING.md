@@ -15,11 +15,11 @@ You need the Xbox game's disc, or an image of it. No part of the game's data com
 
 ## Installing
 
-1. On another computer, open "Halo Disc to Mac.html" in Chrome, Edge, Firefox or Safari, and give it an image of your disc. It makes CDs, or a disk image, with the game and the maps on them.
+1. On another computer, open "Halo Disc to Mac.html" in Chrome, Edge, Firefox or Safari, and give it an image of your disc. It makes CDs with the game and the maps on them (or one disk image).
 2. On the Mac, copy the OpenCE Halo folder to the hard disk. The game cannot run from a CD, as it writes beside itself.
 3. Quit other programs, and open Halo.
 
-If you have the maps from an earlier version: "OpenCE Halo without maps.dsk" is the game alone, on a disk image that Disk Copy opens. Put your maps folder beside it.
+If your Mac has the maps already, "OpenCE-Halo-0.3b1.sit" is all you need: the game's folder alone. Copy it to the Mac and open it with StuffIt Expander, which comes with Mac OS 9. Then put your maps in its maps folder.
 
 The first start takes longer, and so does the first start of each level.
 

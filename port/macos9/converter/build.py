@@ -18,7 +18,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[2]
 WORKER = ["convert.js", "custom_edition.js", "zlib.js", "worker.js"]
-PAGE = ["convert.js", "custom_edition.js", "disc.js", "hfs.js", "maps.js", "jobs.js", "page.js"]
+PAGE = ["convert.js", "custom_edition.js", "disc.js", "finder.js", "hfs.js", "maps.js", "jobs.js", "page.js"]
 
 
 def module(name):
