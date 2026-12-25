@@ -1186,21 +1186,19 @@ other map in the game's own. One this machine lacks (or whose resource maps
 it lacks) is asked of the host instead, if it may be (map sharing:
 port/linux/game/map_share.c): it is taken as present, and downloaded before
 it is precached. */
-boolean cache_files_map_present(
+static boolean cache_files_map_look_for(
 	char const *map_name,
-	unsigned long version)
+	unsigned long version,
+	char *message,
+	long message_size)
 {
-	void platform_log(char const *format, ...);
-	wchar_t error_text[512];
 	char const *name = tag_name_strip_path(map_name);
-	char message[512];
-	short index;
 
 	if (!map_name || !map_name[0])
 		return TRUE;
 	if (custom_edition_level_name(map_name))
 	{
-		if (custom_edition_cache_present(map_name, version, message, sizeof(message)) ||
+		if (custom_edition_cache_present(map_name, version, message, (size_t)message_size) ||
 			map_share_download_begin(map_name, version, message))
 		{
 			return TRUE;
@@ -1224,20 +1222,61 @@ boolean cache_files_map_present(
 		Edition map as the game's own maps are named) */
 		if (custom_edition_map_file_present(name))
 		{
-			snprintf(message, sizeof(message),
-				"The host's map %.64s is a Custom Edition map named for another version of this game.", name);
+			snprintf(message, (size_t)message_size,
+				"The map %.64s is a Custom Edition map named for another version of this game.", name);
 		}
 		else
 		{
-			snprintf(message, sizeof(message), "You don't have the map %.64s.map. If you have it, copy it into maps.",
+			snprintf(message, (size_t)message_size, "You don't have the map %.64s.map. If you have it, copy it into maps.",
 				name);
 		}
 	}
+
+	return FALSE;
+}
+
+static void cache_files_message_widen(
+	char const *message,
+	wchar_t *text,
+	long size)
+{
+	void platform_log(char const *format, ...);
+	long index;
+
 	platform_log("map missing: %s", message);
-	for (index = 0; message[index] && index < NUMBEROF(error_text) - 1; index++)
-		error_text[index] = (wchar_t)(unsigned char)message[index];
-	error_text[index] = 0;
+	for (index = 0; message[index] && index < size - 1; index++)
+		text[index] = (wchar_t)(unsigned char)message[index];
+	text[index] = 0;
+}
+
+boolean cache_files_map_present(
+	char const *map_name,
+	unsigned long version)
+{
+	wchar_t error_text[512];
+	char message[512];
+
+	if (cache_files_map_look_for(map_name, version, message, sizeof(message)))
+		return TRUE;
+	cache_files_message_widen(message, error_text, NUMBEROF(error_text));
 	display_error_text_when_main_menu_loaded(error_text);
+
+	return FALSE;
+}
+
+/* port: whether a map chosen in the menus is on this machine: a player may have
+copied only some of them. When not, says which over the menu, which stays (the
+Xbox's game took it for a damaged disc, and ended) */
+boolean cache_files_map_installed(
+	char const *map_name)
+{
+	static wchar_t error_text[512];
+	char message[512];
+
+	if (cache_files_map_look_for(map_name, 0, message, sizeof(message)))
+		return TRUE;
+	cache_files_message_widen(message, error_text, NUMBEROF(error_text));
+	display_error_text_deferred(error_text, NONE);
 
 	return FALSE;
 }

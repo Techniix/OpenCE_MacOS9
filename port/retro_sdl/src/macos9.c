@@ -1556,6 +1556,36 @@ static int hint_number(const char *name, int value)
 	return hint && atoi(hint) > value ? atoi(hint) : value;
 }
 
+/* before anything is drawn: without OpenGL there is nothing to draw with, and
+without a card that speeds it up a picture takes many seconds. (An alert has
+room for 255 characters) */
+void macos9_opengl_check(void)
+{
+	void *first, *information;
+	int fast = 0;
+
+	if (!opengl_load())
+	{
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Halo", "Halo needs OpenGL 1.2, which is not installed or is turned "
+			"off.\n\nMac OS 9.1 and later come with it: look for the OpenGL extensions in the Extensions Manager.", NULL);
+		ExitToShell();
+	}
+	first = p_aglQueryRendererInfo(NULL, 0);
+	for (information = first; information; information = p_aglNextRendererInfo(information))
+	{
+		int accelerated = 0;
+
+		p_aglDescribeRenderer(information, AGL_ACCELERATED, &accelerated);
+		fast |= accelerated;
+	}
+	if (first)
+		p_aglDestroyRendererInfo(first);
+	if (!fast)
+		SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_WARNING, "Halo", "OpenGL found no 3D card in this Mac, so Halo will be too slow "
+			"to play.\n\nIf there is one, look for its extensions (such as ATI Radeon 3D Accelerator) in the Extensions "
+			"Manager.", NULL);
+}
+
 extern unsigned long retro_gl_texture_memory;
 
 /* the memory of the card, for what the textures may take of it
@@ -1565,6 +1595,14 @@ static void memory_find(SDL_Window *window)
 {
 	void *first = p_aglQueryRendererInfo(NULL, 0), *information;
 	unsigned long buffers = (unsigned long)window->width * window->height * 12, most = 0;
+	long machine = 0, version = 0, memory = 0;
+
+	/* (for who reads the log: which Mac it was) */
+	Gestalt('mach', &machine);
+	Gestalt('sysv', &version);
+	Gestalt('ram ', &memory);
+	platform_log("this Mac: machine %ld, Mac OS %lx.%lx.%lx, %ld MB of memory", machine, version >> 8 & 0xff, version >> 4 & 15,
+		version & 15, memory >> 20);
 
 	for (information = first; information; information = p_aglNextRendererInfo(information))
 	{

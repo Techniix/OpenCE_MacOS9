@@ -275,6 +275,8 @@ QDGlobals qd = { { 0 }, 1 };
 
 /* opened on a CD, the game cannot keep its settings and saved games beside
 itself, and waits for ever for them */
+void macos9_opengl_check(void);
+
 static void stop_on_a_locked_disk(void)
 {
 	static const char trial[] = "Halo Trial";
@@ -310,6 +312,7 @@ void macos9_system_start(void)
 	InitCursor();
 	FlushEvents(everyEvent, 0);
 	stop_on_a_locked_disk();
+	macos9_opengl_check();
 	setenv("HALO_DATA_ROOT", ".", 0);
 	setenv("HALO_SAVE_ROOT", "./Saved Games", 0);
 	setenv("HALO_CONFIG_FILE", "./config.toml", 0);

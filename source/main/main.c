@@ -1544,6 +1544,19 @@ static void main_change_map_name(
 
 	if (main_globals.frame_start_milliseconds >= main_globals.map_change_load_timer)
 	{
+		/* port: a level that is not on this machine (a player may have copied
+		only some of them): back to the main menu, which says which. It was
+		taken for a damaged disc, which ends the game */
+		if (game_in_progress() && main_globals.connection == _game_connection_local &&
+			!cache_files_map_present(main_globals.soloplayer_map_name, 0))
+		{
+			ui_widgets_set_fade_value(-1.0f);
+			ui_widgets_inhibit_processing(FALSE);
+			main_globals.map_change_load_timer = 0;
+			main_globals.defer_map_change = FALSE;
+			main_goto_main_menu();
+			return;
+		}
 		ui_widgets_set_fade_value(-1.0f);
 		ui_stop_main_menu_music();
 		main_menu_active(FALSE);

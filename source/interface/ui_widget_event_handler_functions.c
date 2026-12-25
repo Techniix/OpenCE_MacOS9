@@ -5745,6 +5745,9 @@ static boolean multiplayer_level_select(
 			return FALSE;
 		}
 	}
+	/* port: a map that was not copied here: said, and the list stays */
+	if (!cache_files_map_installed(map_name))
+		return FALSE;
 	main_set_multiplayer_map_name(map_name);
 	game_engine_override_map_name(map_name);
 	{
@@ -6005,6 +6008,9 @@ boolean ui_widget_port_multiplayer_map_choose(
 			return FALSE;
 		}
 	}
+	/* port: a map that was not copied here: said, and the list stays */
+	if (!cache_files_map_installed(map_name))
+		return FALSE;
 	main_set_multiplayer_map_name(map_name);
 	game_engine_override_map_name(map_name);
 	if (server)
@@ -6057,6 +6063,8 @@ boolean ui_widget_port_cooperative_level_choose(
 	csmemset(&variant, 0, sizeof(variant));
 	ustrncpy(variant.human_readable_game_description, L"Co-op",
 		NUMBEROF(variant.human_readable_game_description) - 1);
+	if (!cache_files_map_installed(map_name))
+		return FALSE;
 	main_set_difficulty(difficulty);
 	main_set_multiplayer_map_name(map_name);
 	network_game_server_port_set_cooperative(server, difficulty);
