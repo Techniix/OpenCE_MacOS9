@@ -272,6 +272,9 @@ struct retro_gl_capabilities
 	int stencil_wrap;
 	int stencil_bits;
 	int depth_bits;
+	/* the screen has an alpha, which some of the game's passes leave for
+	the next */
+	int alpha_bits;
 	/* textures of 16 bits a texel can be given as such (OpenGL 1.2,
 	APPLE_packed_pixel, EXT_bgra) */
 	int packed_texels;

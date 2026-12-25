@@ -202,15 +202,16 @@ int retro_gl_load(void)
 	retro_gl_capabilities.stencil_wrap = retro_gl_has_extension("GL_EXT_stencil_wrap");
 	RGL.rgl_glGetIntegerv(0x0D57 /* GL_STENCIL_BITS */, &retro_gl_capabilities.stencil_bits);
 	RGL.rgl_glGetIntegerv(0x0D56 /* GL_DEPTH_BITS */, &retro_gl_capabilities.depth_bits);
+	RGL.rgl_glGetIntegerv(0x0D55 /* GL_ALPHA_BITS */, &retro_gl_capabilities.alpha_bits);
 
 	retro_gl_protect(TRUE);
 	entry_describe("loaded");
 	platform_log("OpenGL: %s, %s, version %s", (const char *)RGL.rgl_glGetString(RGL_VENDOR),
 		(const char *)RGL.rgl_glGetString(RGL_RENDERER), (const char *)RGL.rgl_glGetString(RGL_VERSION));
 	platform_log("OpenGL: %.900s", (const char *)RGL.rgl_glGetString(RGL_EXTENSIONS));
-	platform_log("OpenGL: %d texture units, textures up to %d, depth %d bits, stencil %d bits%s%s%s%s",
+	platform_log("OpenGL: %d texture units, textures up to %d, depth %d bits, stencil %d bits, alpha %d bits%s%s%s%s",
 		retro_gl_capabilities.texture_units, retro_gl_capabilities.maximum_texture_size,
-		retro_gl_capabilities.depth_bits, retro_gl_capabilities.stencil_bits,
+		retro_gl_capabilities.depth_bits, retro_gl_capabilities.stencil_bits, retro_gl_capabilities.alpha_bits,
 		retro_gl_capabilities.env_combine ? ", combine" : "", retro_gl_capabilities.env_add ? ", add" : "",
 		retro_gl_capabilities.packed_texels ? ", packed texels" : "", RGL.rgl_glLockArraysEXT ? ", locked arrays" : "");
 	return TRUE;

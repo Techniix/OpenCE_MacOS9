@@ -964,9 +964,9 @@ static void model_data_error(
 
 /* port: for the slowest machines (port/linux/game/old_card_detail.c): the most
 detailed level is only the first-person weapon's and the sky's (which come with
-no size), what is around the camera, as a dropship, is drawn at its middle one,
-the rest at the levels of things of half their size, and the many things of a single level, trees, rocks and crates, not at all
-while they are a few pixels */
+no size) and that of what is around the camera, as a dropship; the rest is
+drawn at the levels of things of half its size, and the many things of a single
+level, trees, rocks and crates, not at all while they are a few pixels */
 boolean models_simplest_first = FALSE;
 
 enum
@@ -1096,7 +1096,7 @@ void render_model(
 		if (models_simplest_first && level_of_detail_pixels>0.0f)
 		{
 			geometry_detail_level_index = MIN(geometry_detail_level_index,
-				level_of_detail_pixels>MODEL_AROUND_CAMERA_PIXELS ? 2 : 3);
+				level_of_detail_pixels>MODEL_AROUND_CAMERA_PIXELS ? NUMBER_OF_DETAIL_LEVELS_PER_MODEL-1 : 3);
 		}
 		if (rasterizer_debug_options.debug_model_lod!=NONE)
 		{

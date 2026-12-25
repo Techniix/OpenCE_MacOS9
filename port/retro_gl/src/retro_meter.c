@@ -152,7 +152,7 @@ static BOOL made_draw(struct meter_made *made, const struct meter_bitmap *bitmap
 			out[3] = answers[order][3];
 		}
 	}
-	retro_texture_make(&made->name, rgba, (unsigned long)made->texture_width, (unsigned long)made->texture_height);
+	retro_texture_make(&made->name, rgba, (unsigned long)made->texture_width, (unsigned long)made->texture_height, FALSE);
 	free(rgba);
 	return TRUE;
 }

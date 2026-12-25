@@ -710,6 +710,14 @@ static BOOL drawing_to_screen(void)
 	return device.gl_ready && device.render_target == &device.back_buffer;
 }
 
+/* an object is drawn into the picture of its shadow, which the processor
+makes (retro_effects.c) */
+static BOOL drawing_to_shadow(void)
+{
+	return device.gl_ready && device.render_target != &device.back_buffer && !device.fixed_function &&
+		retro_shadow_model_shader();
+}
+
 void WINAPI D3DDevice_SetViewport(CONST D3DVIEWPORT8 *viewport)
 {
 	device.viewport = *viewport;
@@ -1279,7 +1287,7 @@ static struct retro_vertex_program *draw_begin(BOOL immediate)
 	struct retro_vertex_program *program = device.fixed_function ? NULL : current_program();
 
 	retro_gl_check();
-	if (!drawing_to_screen() || (device.fixed_function ? !immediate : !program || !program->instruction_count))
+	if (!(drawing_to_screen() || drawing_to_shadow()) || (device.fixed_function ? !immediate : !program || !program->instruction_count))
 	{
 		if (trace_frame())
 			platform_log("trace: left out (%s)", !drawing_to_screen() ? "another target" : "no program");
@@ -1549,70 +1557,13 @@ static void first_vertex_find(const struct retro_vertex_program *program, const 
 
 /* draws the program's vertices (or, without one, those in device.vertices
 already): by indices (into them), or all of them in order */
-static void vertices_draw(const struct retro_vertex_program *program, const struct retro_pipeline_draw *draw,
-	D3DPRIMITIVETYPE type, unsigned long vertex_count, const WORD *indices, unsigned long index_count)
+/* has OpenGL draw what vertices_draw has made */
+static void vertices_submit(D3DPRIMITIVETYPE type, struct retro_vertex *vertices, unsigned long vertex_count,
+	const WORD *indices, unsigned long index_count, const struct retro_pixel_setup *setup,
+	const struct retro_pipeline_result *result, const int *sizes)
 {
-	const struct retro_pipeline_result *result = NULL;
-	struct retro_vertex_state state;
-	struct retro_pixel_setup setup;
-	struct retro_vertex *vertices;
 	int unit;
-	BOOL meter;
-	Uint64 started = SDL_GetTicksNS(), prepared;
 
-	if (!vertices_reserve(vertex_count))
-		return;
-	vertices = device.vertices;
-	retro_pixel_hash_update();
-	raster_state_apply();
-	if (program)
-	{
-		/* (the first vertex judges what the units do) */
-		vertex_state(&state);
-		first_vertex_find(program, &state, draw, vertex_count, vertices);
-	}
-	meter = program && !device.fixed_function && retro_meter_shader();
-	if (meter)
-	{
-		vertices_run(program, &state, draw, vertex_count, vertices);
-		if (!retro_meter_prepare(vertices, vertex_count))
-			return;
-		memset(&setup, 0, sizeof(setup));
-		setup.unit_stage[1] = setup.unit_stage[2] = setup.unit_stage[3] = -1;
-		setup.units = 1;
-		setup.texture_scale[0][0] = setup.texture_scale[0][1] = 1.0f;
-		setup.diffuse = TRUE;
-	}
-	else if (!retro_pixel_prepare(&setup, &vertices[0]))
-	{
-		return;
-	}
-	prepared = SDL_GetTicksNS();
-	statistics.pixel_time += prepared - started;
-	if (program && !meter)
-	{
-		unsigned long stages = 0;
-
-		for (unit = 0; unit < setup.units; unit++)
-			if (setup.unit_stage[unit] >= 0)
-				stages |= 1UL << setup.unit_stage[unit];
-		result = retro_pipeline_run(program, &state, draw, retro_pixel_textures(), stages, vertex_count, vertices);
-		if (!result)
-			vertices_run(program, &state, draw, vertex_count, vertices);
-	}
-	if (!result && !meter)
-		retro_pixel_vertex_colors(vertices, vertex_count);
-	statistics.vertices += vertex_count;
-	started = prepared;
-	prepared = SDL_GetTicksNS();
-	statistics.vertex_time += prepared - started;
-	if (trace_frame())
-		trace_draw(indices ? "indexed" : "draw", type, indices ? index_count : vertex_count, &setup, vertices);
-	if (vertices_beyond(vertices, vertex_count))
-	{
-		statistics.skipped++;
-		return;
-	}
 	if (!arrays.known || arrays.vertices != vertices)
 	{
 		memset(&arrays, 0, sizeof(arrays));
@@ -1628,7 +1579,7 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 		color_array(FALSE);
 		RGL.rgl_glColor4ub(result->color[0], result->color[1], result->color[2], result->color[3]);
 	}
-	else if (setup.diffuse)
+	else if (setup->diffuse)
 	{
 		color_array(TRUE);
 	}
@@ -1639,7 +1590,7 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 	}
 	for (unit = 0; unit < retro_gl_capabilities.texture_units; unit++)
 	{
-		int stage = setup.unit_stage[unit], size;
+		int stage = setup->unit_stage[unit], size;
 
 		if (stage < 0)
 		{
@@ -1648,17 +1599,17 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 		}
 		/* (a linear texture's coordinates are in texels: scaled in place,
 		each vertex's for this unit's stage) */
-		if (setup.texture_scale[unit][0] != 1.0f || setup.texture_scale[unit][1] != 1.0f)
+		if (setup->texture_scale[unit][0] != 1.0f || setup->texture_scale[unit][1] != 1.0f)
 		{
 			unsigned long vertex;
 
 			for (vertex = 0; vertex < vertex_count; vertex++)
 			{
-				vertices[vertex].texture[stage][0] *= setup.texture_scale[unit][0];
-				vertices[vertex].texture[stage][1] *= setup.texture_scale[unit][1];
+				vertices[vertex].texture[stage][0] *= setup->texture_scale[unit][0];
+				vertices[vertex].texture[stage][1] *= setup->texture_scale[unit][1];
 			}
 		}
-		size = result ? result->texture_size[stage] : 4;
+		size = sizes[stage];
 		coordinates_array(unit, stage, size, vertices);
 	}
 	/* (ATI's OpenGL on Mac OS 9 loses the parts of locked triangles that it
@@ -1673,6 +1624,199 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 		RGL.rgl_glDrawElements(primitive_mode(type), (RGLsizei)index_count, RGL_UNSIGNED_SHORT, indices);
 	else
 		RGL.rgl_glDrawArrays(primitive_mode(type), 0, (RGLsizei)vertex_count);
+}
+
+static void shadow_draw(const struct retro_vertex_program *program, const struct retro_pipeline_draw *draw,
+	D3DPRIMITIVETYPE type, unsigned long vertex_count, const WORD *indices, unsigned long index_count)
+{
+	struct retro_vertex_state state;
+
+	if ((type != D3DPT_TRIANGLELIST && type != D3DPT_TRIANGLESTRIP) || !vertices_reserve(vertex_count))
+		return;
+	retro_pixel_hash_update();
+	vertex_state(&state);
+	if (!retro_pipeline_run(program, &state, draw, 0, 0, vertex_count, device.vertices))
+		vertices_run(program, &state, draw, vertex_count, device.vertices);
+	retro_shadow_model(device.vertices, vertex_count, indices, index_count, type == D3DPT_TRIANGLESTRIP);
+}
+
+/* a part of the level under its fog */
+static void fog_draw(const struct retro_vertex_program *program, const struct retro_pipeline_draw *draw,
+	D3DPRIMITIVETYPE type, unsigned long vertex_count, const WORD *indices, unsigned long index_count)
+{
+	struct retro_vertex_state state;
+	struct retro_pipeline_result result;
+	const struct retro_pipeline_result *run;
+	struct retro_fog_pass passes[2];
+	struct retro_pixel_setup setup;
+	int count = retro_fog_passes(passes), index;
+
+	if (!count)
+		return;
+	vertex_state(&state);
+	run = retro_pipeline_run(program, &state, draw, 0, 3, vertex_count, device.vertices);
+	if (!run || vertices_beyond(device.vertices, vertex_count))
+		return;
+	statistics.vertices += vertex_count;
+	result = *run;
+	result.color_uniform = TRUE;
+	for (index = 0; index < count; index++)
+	{
+		memset(&setup, 0, sizeof(setup));
+		setup.unit_stage[0] = passes[index].stage;
+		setup.unit_stage[1] = setup.unit_stage[2] = setup.unit_stage[3] = -1;
+		setup.units = 1;
+		setup.texture_scale[0][0] = setup.texture_scale[0][1] = 1.0f;
+		memcpy(result.color, passes[index].color, 4);
+		retro_pixel_bind_plain(passes[index].name);
+		vertices_submit(type, device.vertices, vertex_count, indices, index_count, &setup, &result, result.texture_size);
+	}
+}
+
+static void vertices_draw(const struct retro_vertex_program *program, const struct retro_pipeline_draw *draw,
+	D3DPRIMITIVETYPE type, unsigned long vertex_count, const WORD *indices, unsigned long index_count)
+{
+	const struct retro_pipeline_result *result = NULL;
+	struct retro_pipeline_result dimmed;
+	struct retro_vertex_state state;
+	struct retro_pixel_setup setup;
+	struct retro_vertex *vertices;
+	int unit;
+	BOOL meter, fog, shadow, unmasked;
+	int sizes[4] = { 4, 4, 4, 4 };
+	Uint64 started = SDL_GetTicksNS(), prepared;
+
+	if (program && !drawing_to_screen())
+	{
+		shadow_draw(program, draw, type, vertex_count, indices, index_count);
+		return;
+	}
+	if (!vertices_reserve(vertex_count))
+		return;
+	vertices = device.vertices;
+	retro_pixel_hash_update();
+	raster_state_apply();
+	meter = program && !device.fixed_function && retro_meter_shader();
+	fog = program && !device.fixed_function && retro_fog_shader();
+	shadow = program && !device.fixed_function && retro_shadow_shader();
+	if (program && !meter && !fog && !shadow)
+	{
+		/* (the first vertex judges what the units do) */
+		vertex_state(&state);
+		first_vertex_find(program, &state, draw, vertex_count, vertices);
+	}
+	if (fog)
+	{
+		fog_draw(program, draw, type, vertex_count, indices, index_count);
+		return;
+	}
+	/* (what a wall mirrors is masked by the screen's alpha. Without one, a
+	part of it everywhere: all of it is a wall of light) */
+	unmasked = !retro_gl_capabilities.alpha_bits && D3D__RenderState[D3DRS_ALPHABLENDENABLE] &&
+		D3D__RenderState[D3DRS_SRCBLEND] == D3DBLEND_DESTALPHA;
+	if (program && !device.fixed_function && retro_mirror_mask_shader())
+	{
+		if (unmasked)
+			return;
+		struct retro_pipeline_result mask;
+
+		vertex_state(&state);
+		result = retro_pipeline_run(program, &state, draw, 0, 1, vertex_count, vertices);
+		if (!result || vertices_beyond(vertices, vertex_count) || !retro_mirror_mask_prepare())
+			return;
+		mask = *result;
+		mask.color_uniform = TRUE;
+		memset(mask.color, 255, sizeof(mask.color));
+		memset(&setup, 0, sizeof(setup));
+		setup.unit_stage[1] = setup.unit_stage[2] = setup.unit_stage[3] = -1;
+		setup.units = 1;
+		setup.texture_scale[0][0] = setup.texture_scale[0][1] = 1.0f;
+		vertices_submit(type, vertices, vertex_count, indices, index_count, &setup, &mask, mask.texture_size);
+		return;
+	}
+	if (shadow)
+	{
+		unsigned long vertex;
+
+		vertex_state(&state);
+		/* (its color is what the combiners make where the picture is black
+		and nothing fades it) */
+		result = retro_pipeline_run(program, &state, draw, 0x000f, 3, vertex_count, vertices);
+		if (!result)
+			return;
+		if (result->color_uniform)
+			for (vertex = 0; vertex < vertex_count; vertex++)
+				memcpy(vertices[vertex].diffuse, result->color, 4);
+		memcpy(sizes, result->texture_size, sizeof(sizes));
+		result = NULL;
+		if (!retro_shadow_prepare(vertices, vertex_count))
+			return;
+		memset(&setup, 0, sizeof(setup));
+		setup.unit_stage[1] = setup.unit_stage[2] = setup.unit_stage[3] = -1;
+		setup.units = 1;
+		setup.texture_scale[0][0] = setup.texture_scale[0][1] = 1.0f;
+		setup.diffuse = TRUE;
+	}
+	else if (meter)
+	{
+		vertex_state(&state);
+		vertices_run(program, &state, draw, vertex_count, vertices);
+		if (!retro_meter_prepare(vertices, vertex_count))
+			return;
+		memset(&setup, 0, sizeof(setup));
+		setup.unit_stage[1] = setup.unit_stage[2] = setup.unit_stage[3] = -1;
+		setup.units = 1;
+		setup.texture_scale[0][0] = setup.texture_scale[0][1] = 1.0f;
+		setup.diffuse = TRUE;
+	}
+	else if (!retro_pixel_prepare(&setup, &vertices[0]))
+	{
+		return;
+	}
+	prepared = SDL_GetTicksNS();
+	statistics.pixel_time += prepared - started;
+	if (program && !meter && !shadow)
+	{
+		unsigned long stages = 0;
+
+		for (unit = 0; unit < setup.units; unit++)
+			if (setup.unit_stage[unit] >= 0)
+				stages |= 1UL << setup.unit_stage[unit];
+		result = retro_pipeline_run(program, &state, draw, retro_pixel_textures(), stages, vertex_count, vertices);
+		if (!result)
+			vertices_run(program, &state, draw, vertex_count, vertices);
+	}
+	if (!result && !meter && !shadow)
+		retro_pixel_vertex_colors(vertices, vertex_count);
+	if (unmasked)
+	{
+		unsigned long vertex;
+		int component;
+
+		if (result && result->color_uniform)
+		{
+			dimmed = *result;
+			result = &dimmed;
+			for (component = 0; component < 3; component++)
+				dimmed.color[component] /= 3;
+		}
+		else
+			for (vertex = 0; vertex < vertex_count; vertex++)
+				for (component = 0; component < 3; component++)
+					vertices[vertex].diffuse[component] /= 3;
+	}
+	statistics.vertices += vertex_count;
+	started = prepared;
+	prepared = SDL_GetTicksNS();
+	statistics.vertex_time += prepared - started;
+	if (trace_frame())
+		trace_draw(indices ? "indexed" : "draw", type, indices ? index_count : vertex_count, &setup, vertices);
+	if (vertices_beyond(vertices, vertex_count))
+	{
+		statistics.skipped++;
+		return;
+	}
+	vertices_submit(type, vertices, vertex_count, indices, index_count, &setup, result, result ? result->texture_size : sizes);
 	statistics.submit_time += SDL_GetTicksNS() - prepared;
 }
 
@@ -1750,7 +1894,7 @@ void WINAPI D3DDevice_DrawIndexedVertices(D3DPRIMITIVETYPE primitive_type, UINT 
 
 	if (!vertex_count || !index_data || !(program = draw_begin(FALSE)))
 		return;
-	if (crown_draw(program, primitive_type, vertex_count, index_data))
+	if (drawing_to_screen() && crown_draw(program, primitive_type, vertex_count, index_data))
 		return;
 	if (!indices_reserve(vertex_count))
 		return;
@@ -1972,7 +2116,10 @@ void WINAPI D3DDevice_Clear(DWORD count, CONST D3DRECT *rectangles, DWORD flags,
 		platform_log("trace clear: flags %lx color %08lx, %lu rectangles, target %08lx", (unsigned long)flags,
 			(unsigned long)color, (unsigned long)count, device.render_target ? (unsigned long)device.render_target->Data : 0);
 	if (!drawing_to_screen())
+	{
+		retro_shadow_clear();
 		return;
+	}
 	retro_color_to_floats(color, rgba);
 	raster.known = FALSE;
 	if (flags & D3DCLEAR_TARGET)

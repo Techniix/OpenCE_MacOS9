@@ -822,6 +822,10 @@ static boolean render_object_shadow_begin(
 	shadow_color.green = shadow_color.green * shadow_intensity + (1.f - shadow_intensity);
 	shadow_color.blue = shadow_color.blue * shadow_intensity + (1.f - shadow_intensity);
 
+	/* port: the rasterizer leaves this alone where it draws no shadows (into a
+	mirror: Two Betrayals' opening), and what follows went by what was there */
+	data->shadow_bounding_radius = radius;
+
 	return rasterizer_environment_shadow_begin(
 		data->object_index,
 		&data->shadow_matrix,

@@ -181,16 +181,35 @@ P8 one); FALSE where there is none to be had (a cube or volume texture,
 a render target, out of memory): the stage is then left out */
 int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, struct retro_texture *result);
 void retro_textures_begin_frame(unsigned long frame);
-void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result);
+/* its color on the whole; TRUE where all of it is that one color */
+BOOL retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result);
 /* its largest level's texels, for free() (NULL: a kind these have not), and a
 number that changes when they are written */
 unsigned long *retro_texture_texels(const D3DBaseTexture *texture, unsigned long *width, unsigned long *height);
 unsigned long retro_texture_generation(const D3DBaseTexture *texture);
-/* a texture of the caller's own, made (0) or made again */
-void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long width, unsigned long height);
+/* a texture of the caller's own, made (0) or made again; smooth: in 8 bits a
+color where the card has them */
+void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long width, unsigned long height, BOOL smooth);
 /* the HUD's meters (retro_meter.c) */
 int retro_meter_shader(void);
 int retro_meter_prepare(struct retro_vertex *vertices, unsigned long count);
+/* the fog, and the objects' shadows (retro_effects.c) */
+int retro_fog_shader(void);
+struct retro_fog_pass
+{
+	RGLuint name;
+	int stage;
+	unsigned char color[4];
+};
+int retro_fog_passes(struct retro_fog_pass *passes);
+int retro_mirror_mask_shader(void);
+int retro_mirror_mask_prepare(void);
+int retro_shadow_model_shader(void);
+void retro_shadow_clear(void);
+void retro_shadow_model(const struct retro_vertex *vertices, unsigned long count, const unsigned short *indices,
+	unsigned long index_count, BOOL strip);
+int retro_shadow_shader(void);
+int retro_shadow_prepare(struct retro_vertex *vertices, unsigned long count);
 /* a texture was deleted: its name may be given again (retro_pixel.c) */
 void retro_pixel_texture_gone(RGLuint name);
 /* another texture was bound to the unit in use; and a context that knows

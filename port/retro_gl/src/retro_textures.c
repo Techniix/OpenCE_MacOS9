@@ -1020,7 +1020,7 @@ static void budget_check(unsigned long frame)
 
 /* the average color of a texture that is not drawn as one (a cube map's first
 side, for what it reflects): its smallest level's texels */
-void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result)
+BOOL retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *palette, float *result)
 {
 	enum { COUNT = 1024, WAYS = 4 };
 	static unsigned next;
@@ -1029,16 +1029,18 @@ void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 		DWORD data, format;
 		unsigned long generation;
 		float color[4];
+		BOOL flat;
 	} kept[COUNT], *slot, *way;
 	struct xgpu_texture_description description;
 	const D3DCOLOR *colors = palette && palette->Data ? PLATFORM_PHYSICAL_TO_VIRTUAL(palette->Data) : NULL;
 	unsigned long address, offset, level, index, count, strips, sum[4] = { 0, 0, 0, 0 };
 	unsigned long *texels;
 	unsigned char kind;
+	BOOL small;
 	int component;
 
 	if (!texture || !texture->Data || retro_device_is_render_target(texture->Data))
-		return;
+		return FALSE;
 	way = &kept[((texture->Data >> 7) * 2654435761UL >> 22 & (COUNT / WAYS - 1)) * WAYS];
 	for (slot = way; slot < way + WAYS; slot++)
 		if (slot->data == texture->Data && slot->format == texture->Format)
@@ -1054,6 +1056,11 @@ void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 		xgpu_texture_describe(texture->Format, texture->Size, &description);
 		kind = format_information(description.format).kind;
 		level = description.levels ? description.levels - 1 : 0;
+		/* (a small one may be of one color, as the maps' stand-ins for a
+		texture that a shader has not are: only its largest level says so) */
+		small = description.width * description.height <= 64;
+		if (small)
+			level = 0;
 		offset = xgpu_texture_level_offset(&description, level);
 		description.width = level_dimension(description.width, level);
 		description.height = level_dimension(description.height, level);
@@ -1065,6 +1072,7 @@ void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 		slot->generation = memory_watch_generation(address, 64);
 		for (component = 0; component < 4; component++)
 			slot->color[component] = 1.0f;
+		slot->flat = FALSE;
 		/* (a large texture without mipmaps: sixteen strips of its blocks
 		stand for a compressed one) */
 		strips = kind_compressed(kind) && description.height > 64 ? 16 : 0;
@@ -1097,10 +1105,23 @@ void retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 			}
 			for (component = 0; component < 4 && decoded; component++)
 				slot->color[component] = (float)sum[component] / (float)count / 255.0f;
+			if (small && decoded)
+			{
+				slot->flat = TRUE;
+				for (index = 1; index < count && slot->flat; index++)
+					for (component = 0; component < 32; component += 8)
+					{
+						int difference = (int)(texels[index] >> component & 0xff) - (int)(texels[0] >> component & 0xff);
+
+						if (difference < -3 || difference > 3)
+							slot->flat = FALSE;
+					}
+			}
 			free(texels);
 		}
 	}
 	memcpy(result, slot->color, sizeof(slot->color));
+	return slot->flat;
 }
 
 void retro_textures_begin_frame(unsigned long frame)
@@ -1321,7 +1342,7 @@ unsigned long retro_texture_generation(const D3DBaseTexture *texture)
 	return memory_watch_generation((unsigned long)PLATFORM_PHYSICAL_TO_VIRTUAL(texture->Data), level_bytes(&description, 0));
 }
 
-void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long width, unsigned long height)
+void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long width, unsigned long height, BOOL smooth)
 {
 	if (!*name)
 		RGL.rgl_glGenTextures(1, name);
@@ -1329,7 +1350,9 @@ void retro_texture_make(RGLuint *name, const unsigned char *rgba, unsigned long 
 	retro_pixel_bound(*name);
 	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MAG_FILTER, RGL_LINEAR);
 	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_MIN_FILTER, RGL_LINEAR);
-	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_S, RGL_CLAMP);
-	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_T, RGL_CLAMP);
-	upload_level(0, RGL_RGBA4, rgba, width, height);
+	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_S,
+		retro_gl_capabilities.edge_clamp ? RGL_CLAMP_TO_EDGE : RGL_CLAMP);
+	RGL.rgl_glTexParameteri(RGL_TEXTURE_2D, RGL_TEXTURE_WRAP_T,
+		retro_gl_capabilities.edge_clamp ? RGL_CLAMP_TO_EDGE : RGL_CLAMP);
+	upload_level(0, smooth ? RGL_RGBA8 : RGL_RGBA4, rgba, width, height);
 }

@@ -423,6 +423,8 @@ static float vertex_textures[4][4];
 /* the averages of the stages' textures, and what the judged stage's neighbours
 are taken for (neighbours_set) */
 static float averages[4][4], neighbours[4][4];
+/* a texture that is one color all over */
+static BOOL flat[4];
 
 /* what of the result a multiplied texture changes, a bit each */
 enum
@@ -702,8 +704,8 @@ static void unit_add(int parts)
 }
 
 /* how much brighter the shader is with its textures at half than its white
-result times those halves, which is what the units draw: 1 or 2 (the most any of its blends
-gives; what seems more is the white result, cut off at 1) */
+result times those halves, which is what the units draw: 1, 2 or 4 (the most a
+unit gives) */
 static int shader_scale(const struct retro_vertex *vertex, unsigned long stages)
 {
 	float diffuse[4], specular[4], textures[4][4], white[4], half[4], share = 1.0f, most = 0.0f;
@@ -726,7 +728,7 @@ static int shader_scale(const struct retro_vertex *vertex, unsigned long stages)
 		if (white[component] > 0.02f && half[component] / (white[component] * share) > most)
 			most = half[component] / (white[component] * share);
 	}
-	return most > 1.5f ? 2 : 1;
+	return most > 3.0f ? 4 : most > 1.5f ? 2 : 1;
 }
 
 /* what each texture was last told, by its name: a driver may make a texture
@@ -1021,8 +1023,9 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 		DWORD mode = (state[D3DRS_PSTEXTUREMODES] >> (stage * 5)) & 0x1f;
 		float average[4] = { 1.0f, 1.0f, 1.0f, 1.0f };
 
+		flat[stage] = FALSE;
 		if (registers & (1UL << (_register_t0 + stage)) && mode != _mode_none && mode != _mode_passthru && mode != _mode_clip_plane && mode != _mode_dot_st && mode != _mode_dot_product)
-			retro_texture_average(retro_device_texture(stage), retro_device_palette(stage), average);
+			flat[stage] = retro_texture_average(retro_device_texture(stage), retro_device_palette(stage), average);
 		/* (at low detail no model mirrors its surroundings: then what a mirror
 		would need of each vertex is not worked out either) */
 		if (mode == _mode_cube_map && state[D3DRS_PSFINALCOMBINERINPUTSABCD] == 0x340f010d && retro_detail() < 1)
@@ -1182,7 +1185,7 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 	{
 		/* (a unit is kept for what is added, where it is more than a faint
 		glow: a sky is its stars, times a noise, and then its blue) */
-		if (judged->kinds[stage] == _stage_add && averages[stage][0] + averages[stage][1] + averages[stage][2] > 0.15f &&
+		if (judged->kinds[stage] == _stage_add && !flat[stage] && averages[stage][0] + averages[stage][1] + averages[stage][2] > 0.15f &&
 			retro_gl_capabilities.texture_units > 1)
 			kept = 1;
 	}
@@ -1200,6 +1203,11 @@ int retro_pixel_prepare(struct retro_pixel_setup *setup, const struct retro_vert
 			stage = place % D3DTSS_MAXSTAGES;
 			dark = averages[stage][0] + averages[stage][1] + averages[stage][2] < 0.3f;
 			if (judged->kinds[stage] != pass || dark != (place < D3DTSS_MAXSTAGES))
+				continue;
+			/* (one color all over is in the vertices' color already: a unit
+			is for a texture with something on it. But not what only the alpha
+			is multiplied by, a bump map mostly: its color is a direction) */
+			if (flat[stage] && judged->parts[stage] & _part_color && retro_gl_capabilities.env_combine)
 				continue;
 			if (!retro_texture_get(retro_device_texture(stage), retro_device_palette(stage), &texture))
 			{

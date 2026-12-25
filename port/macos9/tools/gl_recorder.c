@@ -337,7 +337,8 @@ static void glGetIntegerv_(RGLenum name, RGLint *value)
 	const char *units = getenv("HALO_GL_UNITS");
 
 	*value = name == RGL_MAX_TEXTURE_UNITS ? (units ? atoi(units) : 3) : name == RGL_MAX_TEXTURE_SIZE ? 1024 :
-		name == 0x0D57 /* GL_STENCIL_BITS */ ? 8 : name == 0x0D56 /* GL_DEPTH_BITS */ ? 24 : 0;
+		name == 0x0D57 /* GL_STENCIL_BITS */ ? 8 : name == 0x0D56 /* GL_DEPTH_BITS */ ? 24 :
+		name == 0x0D55 /* GL_ALPHA_BITS */ ? (getenv("HALO_GL_ALPHA") ? atoi(getenv("HALO_GL_ALPHA")) : 8) : 0;
 }
 
 static const RGLubyte *glGetString_(RGLenum name)
