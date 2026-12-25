@@ -1395,6 +1395,22 @@ static BOOL vertices_beyond(const struct retro_vertex *vertices, unsigned long c
 	return beyond != 0;
 }
 
+/* no triangle of the draw needs cutting at the picture's edge */
+static BOOL vertices_inside(const struct retro_vertex *vertices, unsigned long count)
+{
+	unsigned long vertex;
+
+	for (vertex = 0; vertex < count; vertex++)
+	{
+		const float *at = vertices[vertex].position;
+		float w = at[3];
+
+		if (at[0] < -w || at[0] > w || at[1] < -w || at[1] > w || at[2] < -w || at[2] > w)
+			return FALSE;
+	}
+	return TRUE;
+}
+
 static BOOL element_same(const struct retro_pipeline_draw *draw, unsigned long element, unsigned long bytes,
 	unsigned long vertex)
 {
@@ -1645,7 +1661,9 @@ static void vertices_draw(const struct retro_vertex_program *program, const stru
 		size = result ? result->texture_size[stage] : 4;
 		coordinates_array(unit, stage, size, vertices);
 	}
-	if (indices && RGL.rgl_glLockArraysEXT && index_count > vertex_count)
+	/* (ATI's OpenGL on Mac OS 9 loses the parts of locked triangles that it
+	has to cut: skies had holes) */
+	if (indices && RGL.rgl_glLockArraysEXT && index_count > vertex_count && vertices_inside(vertices, vertex_count))
 	{
 		RGL.rgl_glLockArraysEXT(0, (RGLsizei)vertex_count);
 		RGL.rgl_glDrawElements(primitive_mode(type), (RGLsizei)index_count, RGL_UNSIGNED_SHORT, indices);
