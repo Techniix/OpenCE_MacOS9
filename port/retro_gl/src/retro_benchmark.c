@@ -147,8 +147,9 @@ void retro_benchmark_log(const char *bytes, unsigned long size)
 		if (character == '\n' || character == '\r' || length == sizeof(held) - 1)
 		{
 			held[length] = 0;
-			/* (what each pixel shader is, is the same everywhere) */
-			if (length && !strstr(held, "pixel shader "))
+			/* (what each pixel shader is, is the same everywhere; and the
+			machine's address on its network is nobody's business) */
+			if (length && !strstr(held, "pixel shader ") && !strstr(held, "network: "))
 				line("| %s", strncmp(held, "halo-linux: ", 12) ? held : held + 12);
 			length = 0;
 		}
