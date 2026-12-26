@@ -50,22 +50,27 @@ resource 'FREF' (128) {
 	'APPL', 0, ""
 };
 
+/* the document that begins the benchmark (src/benchmark.c) */
+resource 'FREF' (129) {
+	'HBCH', 1, ""
+};
+
 resource 'BNDL' (128) {
 	'HalO', 0,
 	{
-		'ICN#', { 0, 128 };
-		'FREF', { 0, 128 }
+		'ICN#', { 0, 128, 1, 129 };
+		'FREF', { 0, 128, 1, 129 }
 	}
 };
 
 resource 'vers' (1) {
-	0x00, 0x30, beta, 0x01, verUS,
-	"0.3b1",
-	"0.3b1, OpenCE for Mac OS 9"
+	0x00, 0x30, beta, 0x02, verUS,
+	"0.3b2",
+	"0.3b2, OpenCE for Mac OS 9"
 };
 
 resource 'vers' (2) {
-	0x00, 0x30, beta, 0x01, verUS,
-	"0.3b1",
+	0x00, 0x30, beta, 0x02, verUS,
+	"0.3b2",
 	"Halo: Combat Evolved for Mac OS 9"
 };

@@ -26,7 +26,7 @@ static boolean reflections_indoors_only = FALSE;
 
 /* ---------- public code */
 
-/* detail: 2 all, 1 reduced, 0 low */
+/* detail: 2 all, 1 reduced, 0 low; again when it changes (the benchmark) */
 void old_card_detail_apply(int detail)
 {
 	render_shadows = detail > 0;
@@ -37,22 +37,18 @@ void old_card_detail_apply(int detail)
 	rasterizer_debug_options.draw_environment_reflection_mirrors = FALSE;
 	rasterizer_debug_options.lens_flare_sun_glow_enabled = FALSE;
 	rasterizer_debug_options.screen_effects_enabled = FALSE;
-	if (detail < 2)
-	{
-		models_two_sided_at_once = TRUE;
-		rasterizer_debug_options.draw_environment_specular_lights = FALSE;
-		rasterizer_debug_options.draw_environment_specular_lightmaps = FALSE;
-		/* (what the walls mirror stays: it is most of the light there is in
-		the Covenant's ships; at low detail, where no sky is seen:
-		old_card_detail_frame) */
-	}
-	if (detail < 1)
-	{
-		models_simplest_first = TRUE;
-		reflections_indoors_only = TRUE;
-		rasterizer_debug_options.draw_environment_diffuse_lights = FALSE;
-		rasterizer_debug_options.draw_detail_objects = FALSE;
-	}
+	models_two_sided_at_once = detail < 2;
+	rasterizer_debug_options.draw_environment_specular_lights = detail > 1;
+	rasterizer_debug_options.draw_environment_specular_lightmaps = detail > 1;
+	models_simplest_first = detail < 1;
+	rasterizer_debug_options.draw_environment_diffuse_lights = detail > 0;
+	rasterizer_debug_options.draw_detail_objects = detail > 0;
+	/* (what the walls mirror stays: it is most of the light there is in the
+	Covenant's ships; at low detail, where no sky is seen:
+	old_card_detail_frame) */
+	reflections_indoors_only = detail < 1;
+	rasterizer_debug_options.draw_environment_reflection_lightmap_masks = TRUE;
+	rasterizer_debug_options.draw_environment_reflections = TRUE;
 }
 
 /* after each frame, for the next */

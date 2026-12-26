@@ -36,4 +36,5 @@
 - [ ] Custom Edition maps by other people: the converter was tried on maps made from the Xbox's
 - [ ] Sharing Custom Edition maps between Macs
 - [ ] Saved games and profiles in the other builds' byte order
+- [x] A benchmark that testers run by opening a document, and a reader of its reports
 - [ ] Test on real G3 and G4 machines ([TESTING.md](TESTING.md))

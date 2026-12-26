@@ -640,8 +640,15 @@ bool SDL_PushEvent(SDL_Event *event)
 	return true;
 }
 
+extern int benchmark_running;
+void retro_benchmark_quit(void);
+
 static void event_push(SDL_EventType type, SDL_Event *event)
 {
+	/* (the benchmark plays by itself: a mouse that is touched does not turn
+	its camera) */
+	if (benchmark_running && type >= SDL_EVENT_KEY_DOWN && type <= SDL_EVENT_MOUSE_WHEEL)
+		return;
 	event->type = type;
 	event->common.timestamp = SDL_GetTicksNS();
 	SDL_PushEvent(event);
@@ -1285,6 +1292,7 @@ static void quit_push(void)
 {
 	SDL_Event event;
 
+	retro_benchmark_quit();
 	memset(&event, 0, sizeof(event));
 	event_push(SDL_EVENT_QUIT, &event);
 }

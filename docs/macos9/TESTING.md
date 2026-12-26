@@ -19,7 +19,7 @@ You need the Xbox game's disc, or an image of it. No part of the game's data com
 2. On the Mac, copy the OpenCE Halo folder to the hard disk. The game cannot run from a CD, as it writes beside itself.
 3. Quit other programs, and open Halo.
 
-If your Mac has the maps already, "OpenCE-Halo-0.3b1.sit" is all you need: the game's folder alone. Copy it to the Mac and open it with StuffIt Expander, which comes with Mac OS 9. Then put your maps in its maps folder.
+If your Mac has the maps already, "OpenCE-Halo-0.3b2.sit" is all you need: the game's folder alone. Copy it to the Mac and open it with StuffIt Expander, which comes with Mac OS 9. Then put your maps in its maps folder.
 
 The first start takes longer, and so does the first start of each level.
 
@@ -78,6 +78,19 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 - Network play (Multiplayer, System Link) is new: slayer, races, vehicles and co-op were played between test builds on one computer, not yet between real machines.
 - Saved games are only for the Mac version.
 
+## The benchmark
+
+"Halo Benchmark" is a document in the game's folder. Opened, it starts Halo to measure this Mac and to play a few scenes by itself, in 5 to 20 minutes. Leave the Mac alone until it says it is done; Command-Q stops it. It writes one text file beside the game, "Halo Report.txt":
+
+- the Mac's model, processor, memory, screen, Mac OS version, and the extensions of its graphics card, OpenGL, USB and network with their versions
+- the speed of the processor, the memory, the disk and the card, and whether the card draws what the game relies on
+- for each scene, how long every frame took and what for, and a small picture of it
+- the game's log
+
+It holds no names, files or settings of yours, and nothing is sent anywhere by itself. The scenes are of the maps that are installed: Blood Gulch, Sidewinder, and Halo, Truth and Reconciliation, 343 Guilty Spark, Keyes and The Pillar of Autumn of the campaign. The more of them are there, the more it tells. Without any maps it measures the Mac and its card alone, in two minutes: that helps too, and needs no disc of the game.
+
+If the Mac stops or crashes meanwhile, open Halo Benchmark again: it goes on after the scene that stopped it, and the report says which that was.
+
 ## What to try
 
 1. Does it start? If not, what does the Mac show?
@@ -94,7 +107,7 @@ A text file named init.txt beside Halo with this line starts Blood Gulch without
 
 ## What to send
 
-Open a report at https://github.com/Techniix/OpenCE_MacOS9/issues (New issue, "Report from a Mac"), with:
+First of all "Halo Report.txt", which Halo Benchmark writes: open a report at https://github.com/Techniix/OpenCE_MacOS9/issues (New issue, "Report from a Mac"), drag it there and say in a few words how the game played. If the benchmark does not run, or something else went wrong:
 
 - The Mac's model, processor speed and memory, its graphics card and Mac OS version
 - "Halo Log.txt" and "debug.txt" from the folder, copied before the next start, which begins them anew

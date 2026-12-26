@@ -146,6 +146,10 @@ Most are in the game's menus. The others are in config.toml, which Halo writes b
 - show_fps: true shows frames a second
 Put config.toml in the Trash to begin again.
 
+# The benchmark
+Open Halo Benchmark. Halo then measures this Mac and plays a few scenes by itself, in 5 to 20 minutes. Leave the Mac alone until it says it is done. It writes "Halo Report.txt" in this folder: the Mac's model, system and graphics card, times, and small pictures of the scenes. Nothing is sent anywhere by itself. Without maps it measures the Mac and its card alone, which helps too.
+If the Mac stops or crashes meanwhile, open Halo Benchmark again: it goes on after the place where it stopped.
+
 # When something is wrong
 - Halo says there is no OpenGL or no 3D card: look for their extensions in the Extensions Manager.
 - It is slow: set old_card_detail to "low", and quit other programs.
@@ -153,7 +157,8 @@ Put config.toml in the Trash to begin again.
 
 # Tell how it went
 On any computer: github.com/Techniix/OpenCE_MacOS9/issues
-Send the Mac's model, its graphics card and Mac OS version, what happened, and "Halo Log.txt" and "debug.txt" from this folder. Copy those two before the next start, which begins them anew. Do not send maps.
+The most useful is "Halo Report.txt", which Halo Benchmark makes. It has what is needed to make the game faster on Macs like yours. Say in a few words how the game played.
+If the benchmark does not run, send the Mac's model, its graphics card and Mac OS version, what happened, and "Halo Log.txt" and "debug.txt" from this folder. Copy those two before the next start, which begins them anew. Do not send maps.
 
 OpenCE is free software (GNU AGPL 3). It is not made or endorsed by Microsoft, Bungie or Halo Studios.
 `;
@@ -172,12 +177,17 @@ const place = (item, across, down) => ({ ...item, flags: (item.flags || 0) | INI
 const opened = (folder, width, height) => ({ ...folder, window: [60, 40, 60 + height, 40 + width] });
 const withIcon = (folder, app) => app && readResources(app.resources).some(({ id }) => id === 128) ? { ...folder, flags: (folder.flags || 0) | CUSTOM_ICON, items: [...folder.items, iconFile(app)] } : folder;
 
+/* opened, it starts the game to measure this Mac (port/macos9/src/benchmark.c,
+which looks at the type) */
+const BENCHMARK = { name: "Halo Benchmark", type: "HBCH", creator: "HalO",
+	data: Uint8Array.from("Open this to measure how Halo runs on this Mac.\r", letter => letter.charCodeAt(0)) };
+
 /* the folder a player copies: the game, its read-me, its maps and what else
 there is */
 export function gameFolder({ app, maps = [], customMaps = [], others = [] }) {
-	const items = [...app ? [place(app, 48, 20)] : [], place(readMeFile("Read Me", GUIDE), 48, 100),
+	const items = [...app ? [place(app, 48, 20), place(BENCHMARK, 268, 20)] : [], place(readMeFile("Read Me", GUIDE), 48, 100),
 		place({ name: "maps", items: maps }, 158, 20), place({ name: "custom_maps", items: customMaps }, 158, 100),
-		...others.map((item, index) => place(item, 268, 20 + index * 80))];
+		...others.map((item, index) => place(item, 268, 100 + index * 80))];
 	return withIcon(opened({ name: "OpenCE Halo", items }, 350, 190), app);
 }
 

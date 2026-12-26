@@ -134,24 +134,33 @@ static void about_line(short font, short size, short top, const char *text)
 	DrawText(text, 0, (short)strlen(text));
 }
 
+const char *macos9_version(void)
+{
+	static char found[32];
+	Handle version = GetResource('vers', 1);
+
+	/* (after its numbers and region, the short version as a Pascal string) */
+	if (!found[0] && version && GetHandleSize(version) > 7)
+	{
+		const unsigned char *text = (const unsigned char *)*version + 6;
+		int length = text[0] < sizeof(found) - 1 ? text[0] : (int)sizeof(found) - 1;
+
+		memcpy(found, text + 1, length);
+		found[length] = 0;
+	}
+	return found;
+}
+
 static void about_draw(WindowPtr window)
 {
-	Handle version = GetResource('vers', 1);
 	Rect place;
-	char line[64] = "Version ";
+	char line[64];
 
 	SetPort((GrafPtr)window);
 	SetRect(&place, ABOUT_MARGIN, ABOUT_MARGIN, ABOUT_MARGIN + ABOUT_ICON, ABOUT_MARGIN + ABOUT_ICON);
 	picture_draw(window, &place);
-	/* (after its numbers and region, the short version as a Pascal string) */
-	if (version && GetHandleSize(version) > 7)
-	{
-		const unsigned char *text = (const unsigned char *)*version + 6;
-		int length = text[0] < sizeof(line) - 9 ? text[0] : (int)sizeof(line) - 9;
-
-		memcpy(line + 8, text + 1, length);
-		line[8 + length] = 0;
-	}
+	strcpy(line, "Version ");
+	strcat(line, macos9_version());
 	about_line(FONT_CHARCOAL, 18, 46, "OpenCE");
 	about_line(FONT_GENEVA, 10, 66, "Halo: Combat Evolved for Mac OS 9");
 	about_line(FONT_GENEVA, 10, 82, line);

@@ -748,6 +748,11 @@ static struct
 	unsigned long frame_bytes, all_bytes;
 } statistics;
 
+/* since the start (the benchmark's) */
+static struct retro_texture_statistics totals;
+
+static void entry_remove(struct texture_entry **link);
+
 static unsigned long bucket_index(DWORD data, DWORD format, DWORD size)
 {
 	return ((data >> 8) ^ (data >> 16) ^ format ^ size) % CACHE_BUCKET_COUNT;
@@ -811,6 +816,7 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 	upload_rgba(rgba, fit_width, fit_height, description->levels > 1, alpha);
 	free(rgba);
 	statistics.uploads++;
+	totals.uploads++;
 	statistics.all_bytes -= entry->video_bytes;
 	entry->texel_bytes = whole_bytes(alpha, fit_width * fit_height) ? 4 : 2;
 	entry->video_bytes = fit_width * fit_height * entry->texel_bytes * (description->levels > 1 ? 4 : 3) / 3;
@@ -819,6 +825,7 @@ static void entry_upload(struct texture_entry *entry, const struct xgpu_texture_
 	if (entry->most_texels == entry->wanted_texels)
 		entry->full_texels = entry->texels;
 	statistics.upload_bytes += fit_width * fit_height * entry->texel_bytes;
+	totals.upload_bytes += fit_width * fit_height * entry->texel_bytes;
 }
 
 int retro_texture_get(const D3DBaseTexture *texture, const D3DPalette *palette, struct retro_texture *result)
@@ -952,15 +959,7 @@ static void budget_check(unsigned long frame)
 					link = &entry->next;
 					continue;
 				}
-				*link = entry->next;
-				if (entry->texture.name)
-				{
-					RGL.rgl_glDeleteTextures(1, &entry->texture.name);
-					retro_pixel_texture_gone(entry->texture.name);
-				}
-				statistics.all_bytes -= entry->video_bytes;
-				statistics.entries--;
-				free(entry);
+				entry_remove(link);
 			}
 		}
 	}
@@ -1124,11 +1123,45 @@ BOOL retro_texture_average(const D3DBaseTexture *texture, const D3DPalette *pale
 	return slot->flat;
 }
 
+static void entry_remove(struct texture_entry **link)
+{
+	struct texture_entry *entry = *link;
+
+	*link = entry->next;
+	if (entry->texture.name)
+	{
+		RGL.rgl_glDeleteTextures(1, &entry->texture.name);
+		retro_pixel_texture_gone(entry->texture.name);
+	}
+	statistics.all_bytes -= entry->video_bytes;
+	statistics.entries--;
+	free(entry);
+}
+
+/* every texture made again when next drawn (between frames) */
+void retro_textures_forget(void)
+{
+	unsigned long index;
+
+	for (index = 0; index < CACHE_BUCKET_COUNT; index++)
+		while (buckets[index])
+			entry_remove(&buckets[index]);
+}
+
+void retro_textures_statistics(struct retro_texture_statistics *result)
+{
+	*result = totals;
+	result->kept = statistics.entries;
+	result->all_bytes = statistics.all_bytes;
+	result->budget = budget();
+}
+
 void retro_textures_begin_frame(unsigned long frame)
 {
 	static unsigned long logged_at;
 
 	current_frame = frame;
+	totals.frame_bytes = statistics.frame_bytes;
 	budget_check(frame);
 	if (frame % 500 == 0)
 		platform_log("textures: %lu KB drawn in a frame, of %lu KB", statistics.frame_bytes / 1024,

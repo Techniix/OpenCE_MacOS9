@@ -38,6 +38,9 @@ extern pascal void Microseconds(struct wide_count *count);
 
 /* ---------- the log */
 
+/* port/retro_gl/src/retro_benchmark.c: the log in the benchmark's report */
+void retro_benchmark_log(const char *bytes, unsigned long size);
+
 int macos9_log_write(const void *data, unsigned long size)
 {
 	static short file;
@@ -47,6 +50,7 @@ int macos9_log_write(const void *data, unsigned long size)
 	long count = (long)size;
 	long index;
 
+	retro_benchmark_log(data, size);
 	if (!file)
 	{
 		HCreate(0, 0, "\pHalo Log.txt", 'ttxt', 'TEXT');
@@ -276,6 +280,8 @@ QDGlobals qd = { { 0 }, 1 };
 /* opened on a CD, the game cannot keep its settings and saved games beside
 itself, and waits for ever for them */
 void macos9_opengl_check(void);
+/* benchmark.c's */
+void macos9_benchmark_ask(void);
 
 static void stop_on_a_locked_disk(void)
 {
@@ -313,6 +319,7 @@ void macos9_system_start(void)
 	FlushEvents(everyEvent, 0);
 	stop_on_a_locked_disk();
 	macos9_opengl_check();
+	macos9_benchmark_ask();
 	setenv("HALO_DATA_ROOT", ".", 0);
 	setenv("HALO_SAVE_ROOT", "./Saved Games", 0);
 	setenv("HALO_CONFIG_FILE", "./config.toml", 0);

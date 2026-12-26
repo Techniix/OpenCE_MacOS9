@@ -217,10 +217,10 @@ float halo_screen_pixel_scale(void)
 }
 
 /* display.old_card_detail: 2 all, 1 reduced, 0 low */
+static int detail = -1;
+
 int retro_detail(void)
 {
-	static int detail = -1;
-
 	if (detail < 0)
 	{
 		const char *setting = config_string("display.old_card_detail");
@@ -231,6 +231,18 @@ int retro_detail(void)
 			setting ? setting : "");
 	}
 	return detail;
+}
+
+/* another while the game runs (the benchmark): what was made for the last goes */
+void retro_detail_change(int level)
+{
+	if (level == retro_detail())
+		return;
+	detail = level;
+	platform_log("Direct3D: %s detail from now on", level == 2 ? "full" : level ? "reduced" : "low");
+	old_card_detail_apply(level);
+	retro_textures_forget();
+	retro_pixel_forget();
 }
 
 int halo_model_detail_stock(void)
@@ -614,6 +626,7 @@ HRESULT WINAPI Direct3D_CreateDevice(UINT adapter, D3DDEVTYPE device_type, void 
 
 			lens_flares_occluded_by_ray = TRUE;
 		}
+		retro_benchmark_start();
 		if (!config_boolean("debug.null_renderer") && platform_video_initialize(SCREEN_WIDTH, SCREEN_HEIGHT))
 			gl_initialize();
 		else
@@ -2179,6 +2192,35 @@ void WINAPI D3DDevice_Clear(DWORD count, CONST D3DRECT *rectangles, DWORD flags,
 
 /* ---------- presentation */
 
+/* what was drawn since the last time, for the benchmark, and begins again */
+void retro_device_statistics(struct retro_device_statistics *result)
+{
+	result->draws = statistics.draws;
+	result->skipped = statistics.skipped;
+	result->vertices = statistics.vertices;
+	result->vertex_time = statistics.vertex_time;
+	result->pixel_time = statistics.pixel_time;
+	result->submit_time = statistics.submit_time;
+	result->swap_time = statistics.swap_time;
+	result->judged = retro_pixel_statistics.judged;
+	result->combiner_runs = retro_pixel_statistics.combiner_runs;
+	memset(&retro_pixel_statistics, 0, sizeof(retro_pixel_statistics));
+	memset(&statistics, 0, sizeof(statistics));
+}
+
+/* OpenGL's state as others left it: told anew */
+void retro_device_state_forget(void)
+{
+	raster.known = FALSE;
+	arrays.known = FALSE;
+	retro_pixel_units_forget();
+}
+
+const int *retro_device_area(void)
+{
+	return device.area;
+}
+
 void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destination_rectangle,
 	void *unused, void *unused2)
 {
@@ -2188,8 +2230,11 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 	(void)unused2;
 	if (device.gl_ready)
 	{
-		Uint64 swap_started = SDL_GetTicksNS(), now;
+		Uint64 swap_started, now;
 
+		if (benchmark_running)
+			retro_benchmark_picture(device.area);
+		swap_started = SDL_GetTicksNS();
 		platform_video_swap();
 		now = SDL_GetTicksNS();
 		statistics.swap_time += now - swap_started;
@@ -2214,7 +2259,7 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 		RGL.rgl_glClearColor(0.0f, 0.0f, 0.0f, 0.0f);
 		RGL.rgl_glClear(RGL_COLOR_BUFFER_BIT);
 		/* (every 10 seconds) */
-		if (statistics.frames && now - statistics.logged >= 10000000000ULL)
+		if (statistics.frames && !benchmark_running && now - statistics.logged >= 10000000000ULL)
 		{
 			unsigned long frames = statistics.frames;
 			unsigned long frame_ms = (unsigned long)(statistics.frames_time / frames / 1000000);
@@ -2246,7 +2291,7 @@ void WINAPI D3DDevice_Present(CONST RECT *source_rectangle, CONST RECT *destinat
 	platform_pump_events();
 
 	vertical_blank_start();
-	if (vertical_blank_started)
+	if (vertical_blank_started && !benchmark_running)
 	{
 		SDL_LockMutex(vertical_blank_lock);
 		/* the Xbox keeps at most two frames queued behind its 60 Hz display */

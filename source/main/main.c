@@ -736,6 +736,8 @@ static long main_respawn_last_tick;
 static long main_save_last_tick;
 boolean debug_force_frame_rate_update = FALSE;
 boolean debug_no_drawing = FALSE;
+/* port: called before each frame, when there is one */
+void (*halo_frame_hook)(void) = NULL;
 boolean debug_game_save = FALSE;
 boolean debug_frame_rate = FALSE;
 boolean display_framerate = FALSE;
@@ -1458,9 +1460,10 @@ short main_get_window_count(
 	return single_window ? 1 : PIN(local_player_count(), 1, MAXIMUM_WINDOWS);
 }
 
-#ifdef HALO_PROFILE
+#if defined(HALO_PROFILE) || defined(HALO_BENCHMARK)
 /* port: whether the main menu's map is the one loaded (profile_console.c: a
-recording of debug.profile_record_when = "game" waits for another) */
+recording of debug.profile_record_when = "game" waits for another; and the
+benchmark, retro_benchmark.c) */
 boolean main_menu_is_loaded(
 	void)
 {
@@ -3433,6 +3436,7 @@ PROFILE_SECTION(main_game_time_update_section, "game_time_update")
 PROFILE_SECTION(main_non_deterministic_update_section, "non_deterministic_update")
 PROFILE_SECTION(main_throttle_section, "throttle")
 PROFILE_SECTION(main_present_section, "present")
+PROFILE_SECTION(main_render_section, "render")
 
 #ifdef HALO_WEB
 /* port: in a browser, the page's frames call the main loop one iteration at a
@@ -3578,6 +3582,11 @@ static boolean main_loop_iteration(
 			main_reset_map_private();
 		}
 
+		/* port: the benchmark (port/retro_gl/src/retro_benchmark.c), which
+		says what comes next */
+		if (halo_frame_hook)
+			halo_frame_hook();
+
 		profile_frame_start();
 		profile_scope_enter(main_input_section)
 		input_frame_begin();
@@ -3722,7 +3731,7 @@ static boolean main_loop_iteration(
 				{
 					profile_render_start();
 					render_interpolation_frame_begin();
-					main_game_render((double)main_globals.seconds_elapsed);
+					profile_scope(main_render_section, main_game_render((double)main_globals.seconds_elapsed);)
 					render_interpolation_frame_end();
 					profile_render_end();
 				}

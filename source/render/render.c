@@ -90,6 +90,7 @@ symbols in this file:
 /* port: static transparent part links for the newly loaded model tags. */
 #include "models/models.h"
 #include "structure_culling.h" /* port: port/linux/game/structure_culling.c */
+#include "profile_sections.h" /* port: port/linux/include/profile_sections.h */
 
 /* ---------- constants */
 
@@ -147,6 +148,20 @@ struct render_globals render;
 static boolean render_invalid_fog_warning_displayed;
 
 extern short global_screenshot_count;
+
+/* port: what each part of a picture takes (profile_sections.h) */
+PROFILE_SECTION(render_window_visibility_section, "draw.what_is_seen")
+PROFILE_SECTION(render_window_sky_section, "draw.sky")
+PROFILE_SECTION(render_window_objects_section, "draw.objects")
+PROFILE_SECTION(render_window_lightmaps_section, "draw.level_light")
+PROFILE_SECTION(render_window_shadows_section, "draw.shadows")
+PROFILE_SECTION(render_window_lights_section, "draw.lights")
+PROFILE_SECTION(render_window_textures_section, "draw.level_textures")
+PROFILE_SECTION(render_window_reflections_section, "draw.level_reflections")
+PROFILE_SECTION(render_window_fog_section, "draw.level_glass_and_fog")
+PROFILE_SECTION(render_window_effects_section, "draw.effects")
+PROFILE_SECTION(render_window_last_section, "draw.grass_and_flares")
+PROFILE_SECTION(render_window_interface_section, "draw.interface")
 
 boolean render_contrails_enabled = TRUE;
 boolean render_particles_enabled = TRUE;
@@ -333,22 +348,32 @@ static void render_window(
 	parameters.window_index = render.window_index;
 	parameters.fog = render.fog;
 
-	structure_visibility_compute();
+	profile_scope(render_window_visibility_section, structure_visibility_compute();)
 	player_effect_get_screen_flash(local_player_index, &parameters.screen_flash);
 	rasterizer_window_begin(&parameters);
 
 	if (!bink_playback_in_progress())
 	{
 		build_sprite_prepare_for_window();
+		profile_scope_enter(render_window_sky_section)
 		render_sky();
+		profile_scope_exit(render_window_sky_section)
+		profile_scope_enter(render_window_objects_section)
 		first_person_weapon_render_update();
 		lights_preprocess_scene();
 		render_objects();
+		profile_scope_exit(render_window_objects_section)
+		profile_scope_enter(render_window_lightmaps_section)
 		structure_render_preprocess();
 		structure_render_lightmaps();
 		rasterizer_lens_flares_submit_occlusion_tests();
+		profile_scope_exit(render_window_lightmaps_section)
+		profile_scope_enter(render_window_shadows_section)
 		render_object_shadows();
+		profile_scope_exit(render_window_shadows_section)
+		profile_scope_enter(render_window_lights_section)
 		lights_render_diffuse();
+		profile_scope_exit(render_window_lights_section)
 
 		rasterizer_decals_begin(_decal_layer_light);
 		for (rendered_cluster_index = 0;
@@ -368,7 +393,9 @@ static void render_window(
 		}
 		rasterizer_decals_end();
 
+		profile_scope_enter(render_window_textures_section)
 		structure_render_diffuse_texture();
+		profile_scope_exit(render_window_textures_section)
 
 		rasterizer_decals_begin(_decal_layer_primary);
 		for (rendered_cluster_index = 0;
@@ -388,19 +415,25 @@ static void render_window(
 		}
 		rasterizer_decals_end();
 
+		profile_scope_enter(render_window_reflections_section)
 		lights_render_specular();
 		structure_render_specular_lightmaps();
 		structure_render_reflection_lightmap_masks();
 		structure_render_reflection_mirrors();
 		structure_render_reflections();
+		profile_scope_exit(render_window_reflections_section)
+		profile_scope_enter(render_window_fog_section)
 		structure_render_transparent_geometry();
 		structure_render_fog();
+		profile_scope_exit(render_window_fog_section)
 		game_engine_post_rasterize_objects();
+		profile_scope_enter(render_window_effects_section)
 		weather_particle_systems_render();
 		render_particles();
 		particle_systems_render();
 		render_contrails_normal();
 		rasterizer_transparent_geometry_draw(TRUE);
+		profile_scope_exit(render_window_effects_section)
 
 		rasterizer_decals_begin(_decal_layer_water);
 		for (rendered_cluster_index = 0;
@@ -411,11 +444,13 @@ static void render_window(
 		}
 		rasterizer_decals_end();
 
+		profile_scope_enter(render_window_last_section)
 		structure_render_detail_objects();
 		rasterizer_transparent_geometry_draw(FALSE);
 		rasterizer_transparent_geometry_stop();
 		structure_render_fog_screen();
 		rasterizer_lens_flares_draw();
+		profile_scope_exit(render_window_last_section)
 		/* port: the 3D view tone mapped (display.hdr) and antialiased
 		(display.anti_aliasing), before the HUD and menus are drawn over it */
 		if (rasterizer_target == _render_target_primary)
@@ -431,8 +466,10 @@ static void render_window(
 				rasterizer_camera->viewport_bounds.x1,
 				rasterizer_camera->viewport_bounds.y1);
 		}
+		profile_scope_enter(render_window_interface_section)
 		interface_draw_screen();
 		rasterizer_screen_flash();
+		profile_scope_exit(render_window_interface_section)
 		/* port: the view's menus centred in it (a quarter's are 320 wide) */
 		halo_screen_ui_offset_view(rasterizer_camera->viewport_bounds.x1 - rasterizer_camera->viewport_bounds.x0);
 		render_ui_widgets(local_player_index, &rasterizer_camera->viewport_bounds);

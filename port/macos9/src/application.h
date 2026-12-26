@@ -18,4 +18,7 @@ void macos9_apple_event(void *event);
 /* port/retro_sdl/src/macos9.c's: as if the window's close box was clicked */
 void macos9_quit_ask(void);
 
+/* this one's version: "0.3b2" */
+const char *macos9_version(void);
+
 #endif

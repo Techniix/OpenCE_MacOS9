@@ -138,6 +138,10 @@ When it holds Halo PC's instead, or no ui.map, the player is told where each
 kind goes and the game quits, rather than failing to load Halo PC's ui.map
 as the Xbox's (game_load). Halo PC maps in maps/ itself, which play only from
 custom_maps, are warned of */
+#ifdef HALO_BENCHMARK
+void retro_benchmark_alone(void);
+#endif
+
 static void data_check_maps(void)
 {
 	struct platform_maps_folder maps;
@@ -178,6 +182,11 @@ static void data_check_maps(void)
 			maps.root, where);
 		break;
 	}
+#ifdef HALO_BENCHMARK
+	/* (the benchmark measures the machine and its card without maps: does not
+	return when it is what was asked for) */
+	retro_benchmark_alone();
+#endif
 #ifdef macintosh
 	/* (an alert there has room for 255 characters, and the maps are made
 	ready on another machine) */

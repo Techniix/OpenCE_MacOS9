@@ -1873,6 +1873,9 @@ static const char *audio_device_setting(void)
 	return name && name[0] ? name : "default";
 }
 
+/* what mixing took since the start, in nanoseconds (the benchmark's) */
+Uint64 dsound_sdl_mix_time;
+
 static void SDLCALL audio_callback(void *userdata, SDL_AudioStream *stream, int additional_amount, int total_amount)
 {
 	float buffer[MIX_CHUNK_FRAMES * MAXIMUM_OUTPUT_CHANNELS];
@@ -1887,7 +1890,13 @@ static void SDLCALL audio_callback(void *userdata, SDL_AudioStream *stream, int 
 			frames = MIX_CHUNK_FRAMES;
 		if (!frames)
 			frames = 1;
+#ifdef HALO_BENCHMARK
+		dsound_sdl_mix_time -= SDL_GetTicksNS();
+#endif
 		mix(buffer, frames);
+#ifdef HALO_BENCHMARK
+		dsound_sdl_mix_time += SDL_GetTicksNS();
+#endif
 		SDL_PutAudioStreamData(stream, buffer, (int)(frames * output_channels * sizeof(float)));
 		additional_amount -= (int)(frames * output_channels * sizeof(float));
 	}

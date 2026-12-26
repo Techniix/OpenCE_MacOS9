@@ -97,7 +97,7 @@ def translate(arguments):
             out.append(argument)
     if layer:
         out = ["-Iport/macos9/include/posix", *out]
-    return ["-Iport/macos9/include", *MAC_FLAGS, *out, "-DHALO_RELEASE"]
+    return ["-Iport/macos9/include", *MAC_FLAGS, *out, "-DHALO_RELEASE", "-DHALO_BENCHMARK"]
 
 
 def jobs():

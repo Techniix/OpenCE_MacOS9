@@ -8,7 +8,7 @@ body:
     attributes:
       label: Version
       description: In the Apple menu under About OpenCE Halo, or in the Finder's Get Info
-      placeholder: 0.3b1
+      placeholder: 0.3b2
     validations:
       required: true
   - type: input
@@ -53,10 +53,15 @@ body:
     validations:
       required: true
   - type: textarea
+    id: report
+    attributes:
+      label: The benchmark's report
+      description: Open "Halo Benchmark" in the game's folder, leave the Mac alone until it says it is done, and drag "Halo Report.txt" here. It helps the most to make the game faster on Macs like yours. If the Mac stopped meanwhile, open Halo Benchmark once more, as it goes on after that place.
+  - type: textarea
     id: logs
     attributes:
       label: The logs
-      description: Drag "Halo Log.txt" and "debug.txt" here, from the game's folder. Copy them before the next start, which begins them anew. If Halo does not start or its colors are wrong, also "OpenGL Probe.txt", which OpenGL Probe writes.
+      description: If the benchmark does not run, or something else went wrong, drag "Halo Log.txt" and "debug.txt" here, from the game's folder. Copy them before the next start, which begins them anew.
   - type: checkboxes
     id: own
     attributes:

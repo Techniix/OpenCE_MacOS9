@@ -142,6 +142,8 @@ def build(target, release, jobs, retro=False, net=False, window=False):
         spec = importlib.util.spec_from_file_location("mac_build", "port/macos9/build.py")
         mac = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mac)
+        # (with the benchmark: HALO_BENCHMARK=1 runs it)
+        units = {source: [*arguments, "-DHALO_BENCHMARK"] for source, arguments in units.items()}
         layer = [*units["port/linux/src/xinput_sdl.c"], "-Iport/retro_gl/include"]
         for name in mac.RETRO_GL_REPLACED:
             del units[f"port/linux/src/{name}"]

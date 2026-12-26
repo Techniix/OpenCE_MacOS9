@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Writes port/macos9/icon.r: the program's icon in every size the Finder asks for.
+"""Writes port/macos9/icon.r: the program's icon, and its benchmark document's, in every size the Finder asks for.
 
     python3 port/macos9/tools/make_icon.py [picture.png]
 
@@ -109,21 +109,45 @@ def family(images):
     return b"icns" + struct.pack(">I", len(body) + 8) + body
 
 
+def document(picture, size):
+    """the benchmark's: a page, its corner folded, with the program's picture and columns that rise"""
+    scale = size * 4
+    page, mask = Image.new("RGB", (scale, scale), (255, 255, 255)), Image.new("L", (scale, scale), 0)
+    left, right, fold, line = scale * 5 // 32, scale * 27 // 32, scale * 7 // 32, max(scale // 32, 4)
+    outline = [(left, line // 2), (right - fold, line // 2), (right, fold), (right, scale - line), (left, scale - line)]
+    ImageDraw.Draw(mask).polygon(outline, fill=255)
+    ImageDraw.Draw(mask).line([*outline, outline[0]], fill=255, width=line)
+    draw = ImageDraw.Draw(page)
+    side = scale * 11 // 32
+    page.paste(picture.resize((side, side), Image.LANCZOS), (left + 2 * line, 3 * line))
+    for index, (height, color) in enumerate(((5, (70, 0, 165)), (8, (0, 0, 212)), (12, (0, 130, 40)))):
+        x = left + 2 * line + index * scale * 6 // 32
+        draw.rectangle((x, scale - 3 * line - height * scale // 32, x + scale * 4 // 32, scale - 3 * line), fill=color)
+    draw.line([*outline, outline[0]], fill=(64, 64, 64), width=line)
+    draw.line([(right - fold, line // 2), (right - fold, fold), (right, fold)], fill=(64, 64, 64), width=line)
+    return page.resize((size, size), Image.LANCZOS), mask.resize((size, size), Image.LANCZOS)
+
+
 def main():
     picture = Image.open(sys.argv[1] if len(sys.argv) > 1 else PICTURE).convert("RGB")
-    images = {size: drawing(picture, size) for size in (16, 32, 48, 128)}
-    resources = [("ICN#", one_bit(*images[32])), ("icl4", indexed(*images[32], SIXTEEN, 4)),
+    lines = ["/* the program's icon, and its benchmark document's: port/macos9/tools/make_icon.py wrote them from",
+             "port/assets/icon/opence-icon.png (AUTHORS.md says by whom) */"]
+    for number, draw in ((128, drawing), (129, document)):
+        lines += resources(number, {size: draw(picture, size) for size in (16, 32, 48, 128)})
+    OUTPUT.write_text("\n".join(lines) + "\n")
+    print(OUTPUT.relative_to(ROOT))
+
+
+def resources(number, images):
+    lines, found = [], [("ICN#", one_bit(*images[32])), ("icl4", indexed(*images[32], SIXTEEN, 4)),
                  ("icl8", indexed(*images[32], two_hundred_fifty_six(), 8)), ("ics#", one_bit(*images[16])),
                  ("ics4", indexed(*images[16], SIXTEEN, 4)), ("ics8", indexed(*images[16], two_hundred_fifty_six(), 8)),
                  ("icns", family(images))]
-    lines = ["/* the program's icon: port/macos9/tools/make_icon.py wrote it from",
-             "port/assets/icon/opence-icon.png (AUTHORS.md says by whom) */"]
-    for name, data in resources:
-        lines += ["", f"data '{name}' (128, purgeable) {{"]
+    for name, data in found:
+        lines += ["", f"data '{name}' ({number}, purgeable) {{"]
         lines += [f"\t$\"{data[at:at + 32].hex().upper()}\"" for at in range(0, len(data), 32)]
         lines += ["};"]
-    OUTPUT.write_text("\n".join(lines) + "\n")
-    print(OUTPUT.relative_to(ROOT))
+    return lines
 
 
 if __name__ == "__main__":

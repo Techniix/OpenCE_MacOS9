@@ -977,6 +977,14 @@ static DWORD plain_constant(int index, DWORD color)
 	return last[index].plain;
 }
 
+static BOOL judgements_forgotten;
+
+/* what was judged goes, as another detail is judged otherwise */
+void retro_pixel_forget(void)
+{
+	judgements_forgotten = TRUE;
+}
+
 static struct judgement *judgement_find(const struct retro_vertex *vertex, unsigned long registers)
 {
 	enum { COUNT = 1024, WAYS = 4 };
@@ -990,6 +998,11 @@ static struct judgement *judgement_find(const struct retro_vertex *vertex, unsig
 	int index, stage, look, added = 0, now = 0;
 	BOOL kept = FALSE, hidden;
 
+	if (judgements_forgotten)
+	{
+		memset(judgements, 0, sizeof(judgements));
+		judgements_forgotten = FALSE;
+	}
 	memset(&key, 0, sizeof(key));
 	key.shader = retro_pixel_hash();
 	for (index = 0; index < 8; index++)

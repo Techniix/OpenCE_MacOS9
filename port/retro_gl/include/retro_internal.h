@@ -278,4 +278,36 @@ void retro_pixel_vertex_colors(struct retro_vertex *vertices, unsigned long coun
 float retro_dword_to_float(DWORD value);
 void retro_color_to_floats(D3DCOLOR color, float *rgba);
 
+/* another detail while the game runs, and what was made for the last gone */
+void retro_detail_change(int level);
+void retro_textures_forget(void);
+void retro_pixel_forget(void);
+
+/* ---------- the benchmark (retro_benchmark.c) */
+
+/* since the last time it was asked; times in nanoseconds */
+struct retro_device_statistics
+{
+	unsigned long draws, skipped, vertices, judged, combiner_runs;
+	unsigned long long vertex_time, pixel_time, submit_time, swap_time;
+};
+void retro_device_statistics(struct retro_device_statistics *result);
+
+/* since the start, and as it is now */
+struct retro_texture_statistics
+{
+	unsigned long uploads, upload_bytes, kept, frame_bytes, all_bytes, budget;
+};
+void retro_textures_statistics(struct retro_texture_statistics *result);
+
+void retro_device_state_forget(void);
+/* the screen in the window: left, bottom, width, height */
+const int *retro_device_area(void);
+
+extern BOOL benchmark_running;
+void retro_benchmark_start(void);
+int retro_device_gl_ready(void);
+/* the picture just drawn, before it is shown */
+void retro_benchmark_picture(const int *area);
+
 #endif
